@@ -192,9 +192,6 @@ func (*cloneVMCreator) Create(vmRef *proxmoxapi.VmRef, vmConfig proxmoxapi.Confi
 	}
 
 	storagePool := c.TargetStoragePool
-	if storagePool == "" && len(c.Disks) > 0 {
-		storagePool = c.Disks[0].StoragePool
-	}
 	if fullClone == 1 && storagePool != "" {
 		if vmConfig.QemuDisks == nil {
 			vmConfig.QemuDisks = proxmoxapi.QemuDevices{}
