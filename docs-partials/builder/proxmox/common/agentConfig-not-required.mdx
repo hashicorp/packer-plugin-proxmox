@@ -1,0 +1,13 @@
+<!-- Code generated from the comments of the agentConfig struct in builder/proxmox/common/config.go; DO NOT EDIT MANUALLY -->
+
+- `enabled` (boolean) - Enable the QEMU Guest Agent for this VM. When enabled, `qemu-guest-agent` must be installed on the guest.
+  When disabled, `ssh_host` should be used. Defaults to `true`.
+
+- `type` (string) - The agent's interface, `virtio` or `isa`. `isa` lets NetBSD, OpenBSD and Solaris guests use the agent.
+  Defaults to the Proxmox default, `virtio`.
+
+- `disable_freeze` (bool) - Do not freeze the guest filesystems during backups. Defaults to `false`.
+
+- `fstrim` (bool) - Run fstrim after a disk is moved or the VM is migrated. Defaults to `false`.
+
+<!-- End of code generated from the comments of the agentConfig struct in builder/proxmox/common/config.go; -->

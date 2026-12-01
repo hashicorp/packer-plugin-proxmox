@@ -120,6 +120,9 @@ func (c *Config) Prepare(raws ...interface{}) ([]string, []string, error) {
 	// (possibly to a local file) to an ISO file that will be downloaded and
 	// then uploaded to Proxmox.
 	if c.BootISO.ISOFile != "" {
+		if err := common.ValidateISOFile(c.BootISO.ISOFile); err != nil {
+			errs = packersdk.MultiErrorAppend(errs, err)
+		}
 		c.BootISO.ShouldUploadISO = false
 	} else {
 		c.BootISO.DownloadPathKey = "downloaded_iso_path"

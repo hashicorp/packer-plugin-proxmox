@@ -3,6 +3,11 @@
 - `type` (string) - The type of disk. Can be `scsi`, `sata`, `virtio` or
   `ide`. Defaults to `scsi`.
 
+- `index` (string) - The bus index of the disk, for example `0` for `scsi0`. When not set, the disk gets the next free index.
+  On `proxmox-clone`, a disk with the index of a disk of the source VM updates that disk instead of adding
+  one: a larger `disk_size` grows it, a smaller one is ignored. Keep `storage_pool` and `format` of the source disk, otherwise Proxmox
+  moves the disk.
+
 - `storage_pool` (string) - Required. Name of the Proxmox storage pool
   to store the virtual machine disk on. A `local-lvm` pool is allocated
   by the installer, for example.

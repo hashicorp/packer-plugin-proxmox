@@ -91,8 +91,8 @@ func TestBasicExampleFromDocsIsValid(t *testing.T) {
 	if b.config.CPUType != "kvm64" {
 		t.Errorf("Expected CPU type to be 'kvm64', got %s", b.config.CPUType)
 	}
-	if b.config.OS != "other" {
-		t.Errorf("Expected OS to be 'other', got %s", b.config.OS)
+	if b.config.OS != "" {
+		t.Errorf("Expected OS to be unset so Proxmox applies its default, got %s", b.config.OS)
 	}
 	if b.config.NICs[0].Model != "e1000" {
 		t.Errorf("Expected NIC model to be 'e1000', got %s", b.config.NICs[0].Model)
@@ -103,8 +103,8 @@ func TestBasicExampleFromDocsIsValid(t *testing.T) {
 	if b.config.Disks[0].CacheMode != "none" {
 		t.Errorf("Expected disk cache mode to be 'none', got %s", b.config.Disks[0].CacheMode)
 	}
-	if b.config.Agent.True() != true {
-		t.Errorf("Expected Agent to be true, got %t", b.config.Agent.True())
+	if b.config.GuestAgent.Enabled.True() != true {
+		t.Errorf("Expected GuestAgent.Enabled to be true, got %t", b.config.GuestAgent.Enabled.True())
 	}
 	if b.config.DisableKVM != false {
 		t.Errorf("Expected Disable KVM toggle to be false, got %t", b.config.DisableKVM)
@@ -291,5 +291,16 @@ func mandatoryConfig(t *testing.T) map[string]interface{} {
 			"iso_storage_pool": "local-lvm",
 			"unmount":          "true",
 		},
+	}
+}
+
+func TestBootISOFileFormat(t *testing.T) {
+	cfg := mandatoryConfig(t)
+	cfg["boot_iso"].(map[string]interface{})["iso_file"] = "local:OPNsense-25.7-dvd-amd64.iso"
+
+	var c Config
+	_, _, err := c.Prepare(cfg)
+	if err == nil || !strings.Contains(err.Error(), `iso_file should match pattern "<storage>:iso/<ISO filename>"`) {
+		t.Errorf("expected an iso_file format error, got %v", err)
 	}
 }

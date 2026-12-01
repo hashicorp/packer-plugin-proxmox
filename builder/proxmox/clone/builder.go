@@ -4,7 +4,6 @@
 package proxmoxclone
 
 import (
-	"crypto"
 	"net/netip"
 	"strings"
 
@@ -13,6 +12,7 @@ import (
 	"github.com/hashicorp/packer-plugin-sdk/multistep"
 	packersdk "github.com/hashicorp/packer-plugin-sdk/packer"
 	proxmox "github.com/natrontech/packer-plugin-proxmox/builder/proxmox/common"
+	"golang.org/x/crypto/ssh"
 
 	"context"
 	"fmt"
@@ -53,16 +53,10 @@ func (b *Builder) Run(ctx context.Context, ui packersdk.Ui, hook packersdk.Hook)
 
 type cloneVMCreator struct{}
 
-func (*cloneVMCreator) Create(vmRef *proxmoxapi.VmRef, config proxmoxapi.ConfigQemu, state multistep.StateBag) error {
+func (*cloneVMCreator) Create(ctx context.Context, config proxmoxapi.ConfigQemu, state multistep.StateBag) (*proxmoxapi.VmRef, error) {
 	client := state.Get("proxmoxClient").(*proxmoxapi.Client)
 	c := state.Get("clone-config").(*Config)
 	comm := state.Get("config").(*proxmox.Config).Comm
-
-	fullClone := 1
-	if c.FullClone.False() {
-		fullClone = 0
-	}
-	config.FullClone = &fullClone
 
 	// cloud-init options
 
@@ -125,15 +119,19 @@ func (*cloneVMCreator) Create(vmRef *proxmoxapi.VmRef, config proxmoxapi.ConfigQ
 		}
 	}
 
-	var publicKey []crypto.PublicKey
+	var publicKeys []proxmoxapi.AuthorizedKey
 
 	if comm.SSHPublicKey != nil {
-		publicKey = append(publicKey, crypto.PublicKey(string(comm.SSHPublicKey)))
+		publicKey, _, _, _, err := ssh.ParseAuthorizedKey(comm.SSHPublicKey)
+		if err != nil {
+			return nil, fmt.Errorf("error parsing public key: %w", err)
+		}
+		publicKeys = []proxmoxapi.AuthorizedKey{{PublicKey: publicKey}}
 	}
 
 	config.CloudInit = &proxmoxapi.CloudInit{
 		Username:      &comm.SSHUsername,
-		PublicSSHkeys: &publicKey,
+		PublicSSHkeys: &publicKeys,
 		DNS: &proxmoxapi.GuestDNS{
 			NameServers:  &nameServers,
 			SearchDomain: &c.Searchdomain,
@@ -143,33 +141,48 @@ func (*cloneVMCreator) Create(vmRef *proxmoxapi.VmRef, config proxmoxapi.ConfigQ
 
 	var sourceVmr *proxmoxapi.VmRef
 	if c.CloneVM != "" {
-		sourceVmrs, err := client.GetVmRefsByName(c.CloneVM)
+		sourceVmrs, err := client.GetVmRefsByName(ctx, proxmoxapi.GuestName(c.CloneVM))
 		if err != nil {
-			return err
+			return nil, err
 		}
 
 		// prefer source Vm located on same node
 		sourceVmr = sourceVmrs[0]
 		for _, candVmr := range sourceVmrs {
-			if candVmr.Node() == vmRef.Node() {
+			if candVmr.Node() == *config.Node {
 				sourceVmr = candVmr
 			}
 		}
 	} else if c.CloneVMID != 0 {
-		sourceVmr = proxmoxapi.NewVmRef(c.CloneVMID)
-		err := client.CheckVmRef(sourceVmr)
+		sourceVmr = proxmoxapi.NewVmRef(proxmoxapi.GuestID(c.CloneVMID))
+		err := client.CheckVmRef(ctx, sourceVmr)
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
 
-	err := config.CloneVm(sourceVmr, vmRef, client)
-	if err != nil {
-		return err
+	var clone proxmoxapi.CloneQemuTarget
+	if c.FullClone.False() {
+		clone.Linked = &proxmoxapi.CloneLinked{
+			ID:   config.ID,
+			Name: config.Name,
+			Node: *config.Node,
+			Pool: config.Pool}
+	} else {
+		clone.Full = &proxmoxapi.CloneQemuFull{
+			ID:   config.ID,
+			Name: config.Name,
+			Node: *config.Node,
+			Pool: config.Pool}
 	}
-	_, err = config.Update(false, vmRef, client)
+
+	cl := client.New()
+	vmr, err := cl.QemuGuest.Clone(ctx, *sourceVmr, clone)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	if err := cl.QemuGuest.Update(ctx, *vmr, false, false, config); err != nil {
+		return vmr, err
+	}
+	return vmr, nil
 }

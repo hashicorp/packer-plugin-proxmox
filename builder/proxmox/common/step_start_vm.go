@@ -7,15 +7,16 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Telmate/proxmox-api-go/proxmox"
 	"github.com/hashicorp/packer-plugin-sdk/multistep"
 	packersdk "github.com/hashicorp/packer-plugin-sdk/packer"
-	"github.com/hashicorp/packer-plugin-sdk/template/config"
 )
 
 // stepStartVM takes the given configuration and starts a VM on the given Proxmox node.
@@ -27,30 +28,30 @@ type stepStartVM struct {
 }
 
 type ProxmoxVMCreator interface {
-	Create(*proxmox.VmRef, proxmox.ConfigQemu, multistep.StateBag) error
+	Create(context.Context, proxmox.ConfigQemu, multistep.StateBag) (*proxmox.VmRef, error)
 }
 type vmStarter interface {
-	CheckVmRef(vmr *proxmox.VmRef) (err error)
-	DeleteVm(vmr *proxmox.VmRef) (exitStatus string, err error)
-	GetNextID(int) (int, error)
-	GetVmConfig(vmr *proxmox.VmRef) (vmConfig map[string]interface{}, err error)
-	GetVmRefsByName(vmName string) (vmrs []*proxmox.VmRef, err error)
-	SetVmConfig(*proxmox.VmRef, map[string]interface{}) (interface{}, error)
-	StartVm(*proxmox.VmRef) (string, error)
+	CheckVmRef(ctx context.Context, vmr *proxmox.VmRef) (err error)
+	DeleteVm(ctx context.Context, vmr *proxmox.VmRef) (exitStatus string, err error)
+	GetNextID(ctx context.Context, startID *proxmox.GuestID) (proxmox.GuestID, error)
+	GetVmConfig(ctx context.Context, vmr *proxmox.VmRef) (vmConfig map[string]interface{}, err error)
+	GetVmRefsByName(ctx context.Context, vmName proxmox.GuestName) (vmrs []*proxmox.VmRef, err error)
+	GetVmState(ctx context.Context, vmr *proxmox.VmRef) (vmState map[string]interface{}, err error)
+	SetVmConfig(vmr *proxmox.VmRef, params map[string]interface{}) (interface{}, error)
+	StartVm(ctx context.Context, vmr *proxmox.VmRef) (string, error)
+	StopVm(ctx context.Context, vmr *proxmox.VmRef) (string, error)
 }
 
-var (
-	maxDuplicateIDRetries = 3
-)
+var _ vmStarter = &proxmox.Client{}
 
 // Check if the given builder configuration maps to an existing VM template on the Proxmox cluster.
 // Returns an empty *proxmox.VmRef when no matching ID or name is found.
-func getExistingTemplate(c *Config, client vmStarter) (*proxmox.VmRef, error) {
+func getExistingTemplate(ctx context.Context, c *Config, client vmStarter) (*proxmox.VmRef, error) {
 	vmRef := &proxmox.VmRef{}
 	if c.VMID > 0 {
 		log.Printf("looking up VM with ID %d", c.VMID)
-		vmRef = proxmox.NewVmRef(c.VMID)
-		err := client.CheckVmRef(vmRef)
+		vmRef = proxmox.NewVmRef(proxmox.GuestID(c.VMID))
+		err := client.CheckVmRef(ctx, vmRef)
 		if err != nil {
 			// expect an error if no VM is found
 			// the error string is defined in GetVmInfo() of proxmox-api-go
@@ -63,12 +64,19 @@ func getExistingTemplate(c *Config, client vmStarter) (*proxmox.VmRef, error) {
 		}
 		log.Printf("found VM with ID %d", vmRef.VmId())
 	} else {
-		log.Printf("looking up VMs with name '%s'", c.TemplateName)
-		vmRefs, err := client.GetVmRefsByName(c.TemplateName)
+		// Fall back to VMName when TemplateName is not set, matching the
+		// behaviour in stepFinalizeTemplateConfig where VMName is used as
+		// the default template name.
+		templateName := c.TemplateName
+		if templateName == "" {
+			templateName = c.VMName
+		}
+		log.Printf("looking up VMs with name '%s'", templateName)
+		vmRefs, err := client.GetVmRefsByName(ctx, proxmox.GuestName(templateName))
 		if err != nil {
 			// expect an error if no VMs are found
 			// the error string is defined in GetVmRefsByName() of proxmox-api-go
-			notFoundError := fmt.Sprintf("vm '%s' not found", c.TemplateName)
+			notFoundError := fmt.Sprintf("vm '%s' not found", templateName)
 			if err.Error() == notFoundError {
 				log.Println(err.Error())
 				return &proxmox.VmRef{}, nil
@@ -76,17 +84,17 @@ func getExistingTemplate(c *Config, client vmStarter) (*proxmox.VmRef, error) {
 			return &proxmox.VmRef{}, err
 		}
 		if len(vmRefs) > 1 {
-			vmIDs := []int{}
+			vmIDs := []proxmox.GuestID{}
 			for _, vmr := range vmRefs {
 				vmIDs = append(vmIDs, vmr.VmId())
 			}
-			return &proxmox.VmRef{}, fmt.Errorf("found multiple VMs with name '%s', IDs: %v", c.TemplateName, vmIDs)
+			return &proxmox.VmRef{}, fmt.Errorf("found multiple VMs with name '%s', IDs: %v", templateName, vmIDs)
 		}
 		vmRef = vmRefs[0]
-		log.Printf("found VM with name '%s' (ID: %d)", c.TemplateName, vmRef.VmId())
+		log.Printf("found VM with name '%s' (ID: %d)", templateName, vmRef.VmId())
 	}
 	log.Printf("check if VM %d is a template", vmRef.VmId())
-	vmConfig, err := client.GetVmConfig(vmRef)
+	vmConfig, err := client.GetVmConfig(ctx, vmRef)
 	if err != nil {
 		return &proxmox.VmRef{}, err
 	}
@@ -116,39 +124,60 @@ func (s *stepStartVM) Run(ctx context.Context, state multistep.StateBag) multist
 		}
 	}
 
+	// A repeatable MAC address is derived from the VM ID, so the ID must be known before the VM is created.
+	vmID := proxmox.GuestID(c.VMID)
+	if vmID == 0 && slices.ContainsFunc(c.NICs, func(n NICConfig) bool { return n.MACAddress == "repeatable" }) {
+		ui.Say("No VM ID given, getting next free from Proxmox for the repeatable MAC address")
+		var err error
+		vmID, err = client.GetNextID(ctx, nil)
+		if err != nil {
+			state.Put("error", err)
+			ui.Error(err.Error())
+			return multistep.ActionHalt
+		}
+	}
+
+	nics, errs := generateProxmoxNetworkAdapters(c.NICs, vmID)
+	if errs != nil && len(errs.Errors) > 0 {
+		state.Put("error", errs)
+		ui.Error(errs.Error())
+		return multistep.ActionHalt
+	}
+
 	var description = "Packer ephemeral build VM"
 
 	config := proxmox.ConfigQemu{
-		Name:    c.VMName,
-		Agent:   generateAgentConfig(c.Agent),
+		Node:    new(proxmox.NodeName(c.Node)),
+		Name:    new(proxmox.GuestName(c.VMName)),
+		Agent:   generateAgentConfig(c.GuestAgent),
 		QemuKVM: &kvm,
 		Tags:    generateTags(c.Tags),
-		Boot:    c.Boot, // Boot priority, example: "order=virtio0;ide2;net0", virtio0:Disk0 -> ide0:CDROM -> net0:Network
+		Boot:    generateBoot(c.Boot),
 		CPU: &proxmox.QemuCPU{
 			Cores:   (*proxmox.QemuCpuCores)(&c.Cores),
 			Sockets: (*proxmox.QemuCpuSockets)(&c.Sockets),
 			Numa:    &c.Numa,
-			Type:    (*proxmox.CpuType)(&c.CPUType),
+			Type:    new(proxmox.CpuType(cpuModel(c.CPUType))),
 		},
 		Description: &description,
 		Memory: &proxmox.QemuMemory{
 			CapacityMiB: (*proxmox.QemuMemoryCapacity)(&c.Memory),
 		},
-		QemuOs:         c.OS,
-		Bios:           c.BIOS,
-		EFIDisk:        generateProxmoxEfi(c.EFIConfig),
-		Machine:        c.Machine,
-		RNGDrive:       generateProxmoxRng0(c.Rng0),
-		TPM:            generateProxmoxTpm(c.TPMConfig),
-		QemuVga:        generateProxmoxVga(c.VGA),
-		QemuNetworks:   generateProxmoxNetworkAdapters(c.NICs),
-		Disks:          disks,
-		QemuPCIDevices: generateProxmoxPCIDeviceMap(c.PCIDevices),
-		Serials:        generateProxmoxSerials(c.Serials),
-		Scsihw:         c.SCSIController,
-		Onboot:         &c.Onboot,
-		Args:           c.AdditionalArgs,
-		Pool:           (*proxmox.PoolName)(&c.Pool),
+		QemuOs:           c.OS,
+		Bios:             c.BIOS,
+		EfiDisk:          generateProxmoxEfi(c.EFIConfig),
+		Machine:          c.Machine,
+		RandomnessDevice: generateProxmoxRng0(c.Rng0),
+		TPM:              generateProxmoxTpm(c.TPMConfig),
+		QemuVga:          generateProxmoxVga(c.VGA),
+		Networks:         nics,
+		Disks:            disks,
+		PciDevices:       generateProxmoxPCIDeviceMap(c.PCIDevices),
+		Serials:          generateProxmoxSerials(c.Serials),
+		Scsihw:           c.SCSIController,
+		StartAtNodeBoot:  &c.Onboot,
+		Args:             c.AdditionalArgs,
+		Pool:             (*proxmox.PoolName)(&c.Pool),
 	}
 
 	// 0 disables the ballooning device, which is useful for all VMs
@@ -160,73 +189,68 @@ func (s *stepStartVM) Run(ctx context.Context, state multistep.StateBag) multist
 
 	if c.PackerForce {
 		ui.Say("Force set, checking for existing artifact on PVE cluster")
-		vmRef, err := getExistingTemplate(c, client)
+		vmRef, err := getExistingTemplate(ctx, c, client)
 		if err != nil {
 			state.Put("error", err)
 			ui.Error(err.Error())
 			return multistep.ActionHalt
 		}
 		if vmRef.VmId() != 0 {
-			ui.Say(fmt.Sprintf("found existing VM template with ID %d on PVE node %s, deleting it", vmRef.VmId(), vmRef.Node()))
-			_, err = client.DeleteVm(vmRef)
+			ui.Say(fmt.Sprintf("found existing resource with ID %d on PVE node %s, deleting it", vmRef.VmId(), vmRef.Node()))
+			// If building a VM artifact and c.PackerForce is true,
+			// running VMs can't be deleted. Stop before deleting.
+			vmState, err := client.GetVmState(ctx, vmRef)
 			if err != nil {
 				state.Put("error", err)
-				ui.Error(fmt.Sprintf("error deleting VM template: %s", err.Error()))
+				ui.Error(fmt.Sprintf("error getting VM state: %s", err.Error()))
 				return multistep.ActionHalt
 			}
-			ui.Say(fmt.Sprintf("Successfully deleted VM template %d", vmRef.VmId()))
+			if vmState["status"] == "running" {
+				log.Printf("VM %d running, stopping for deletion", vmRef.VmId())
+				_, err = client.StopVm(ctx, vmRef)
+				if err != nil {
+					state.Put("error", err)
+					ui.Error(fmt.Sprintf("error stopping resource: %s", err.Error()))
+					return multistep.ActionHalt
+				}
+			}
+			_, err = client.DeleteVm(ctx, vmRef)
+			if err != nil {
+				state.Put("error", err)
+				ui.Error(fmt.Sprintf("error deleting resource: %s", err.Error()))
+				return multistep.ActionHalt
+			}
+			ui.Say(fmt.Sprintf("Successfully deleted %d", vmRef.VmId()))
 		} else {
 			ui.Say("No existing artifact found")
 		}
 	}
 
 	ui.Say("Creating VM")
-	var vmRef *proxmox.VmRef
-	for i := 1; ; i++ {
-		id := c.VMID
-		if id == 0 {
-			ui.Say("No VM ID given, getting next free from Proxmox")
-			genID, err := client.GetNextID(0)
-			if err != nil {
-				state.Put("error", err)
-				ui.Error(err.Error())
-				return multistep.ActionHalt
-			}
-			id = genID
-			config.VmID = genID
-		}
-		vmRef = proxmox.NewVmRef(id)
-		vmRef.SetNode(c.Node)
-		if c.Pool != "" {
-			vmRef.SetPool(c.Pool)
-		}
-
-		err := s.vmCreator.Create(vmRef, config, state)
-		if err == nil {
-			break
-		}
-
-		// If there's no explicitly configured VMID, and the error is caused
-		// by a race condition in someone else using the ID we just got
-		// generated, we'll retry up to maxDuplicateIDRetries times.
-		if c.VMID == 0 && isDuplicateIDError(err) && i < maxDuplicateIDRetries {
-			ui.Say("Generated VM ID was already allocated, retrying")
-			continue
-		}
+	if vmID == 0 {
+		ui.Say("No VM ID given, getting next free from Proxmox")
+	} else {
+		config.ID = &vmID
+	}
+	if c.Pool != "" {
+		config.Pool = new(proxmox.PoolName(c.Pool))
+	}
+	// The original race condition is fixed.
+	vmr, err := s.vmCreator.Create(ctx, config, state)
+	if err != nil {
 		err = fmt.Errorf("error creating VM: %s", err)
 		state.Put("error", err)
 		ui.Error(err.Error())
 		return multistep.ActionHalt
 	}
 
-	// The EFI disk doesn't get created reliably when using the clone builder,
-	// so let's make sure it's there.
-	if c.EFIConfig != (efiConfig{}) && c.Ctx.BuildType == "proxmox-clone" {
-		addEFIConfig := make(map[string]interface{})
-		config.CreateQemuEfiParams(addEFIConfig)
-		_, err := client.SetVmConfig(vmRef, addEFIConfig)
-		if err != nil {
-			err := fmt.Errorf("error updating template: %s", err)
+	raw := generateRawPCIDevices(c.PCIDevices)
+	if strings.Contains(c.CPUType, ",") {
+		raw["cpu"] = c.CPUType
+	}
+	if len(raw) > 0 {
+		if _, err := client.SetVmConfig(vmr, raw); err != nil {
+			err = fmt.Errorf("error setting PCI devices or CPU options: %s", err)
 			state.Put("error", err)
 			ui.Error(err.Error())
 			return multistep.ActionHalt
@@ -234,15 +258,15 @@ func (s *stepStartVM) Run(ctx context.Context, state multistep.StateBag) multist
 	}
 
 	// Store the vm id for later
-	state.Put("vmRef", vmRef)
+	state.Put("vmRef", vmr)
 	// instance_id is the generic term used so that users can have access to the
 	// instance id inside of the provisioners, used in step_provision.
 	// Note that this is just the VMID, we do not keep the node, pool and other
 	// info available in the vmref type.
-	state.Put("instance_id", vmRef.VmId())
+	state.Put("instance_id", int(vmr.VmId()))
 
 	ui.Say("Starting VM")
-	_, err := client.StartVm(vmRef)
+	_, err = client.StartVm(ctx, vmr)
 	if err != nil {
 		err := fmt.Errorf("error starting VM: %s", err)
 		state.Put("error", err)
@@ -253,20 +277,22 @@ func (s *stepStartVM) Run(ctx context.Context, state multistep.StateBag) multist
 	return multistep.ActionContinue
 }
 
-func generateAgentConfig(agent config.Trilean) *proxmox.QemuGuestAgent {
-	var enableAgent bool
-
-	if agent.True() {
-		enableAgent = true
+func generateAgentConfig(agent agentConfig) *proxmox.QemuGuestAgent {
+	cfg := proxmox.QemuGuestAgent{Enable: new(agent.Enabled.True())}
+	if agent.Type != "" {
+		cfg.Type = new(proxmox.QemuGuestAgentType(agent.Type))
 	}
-
-	return &proxmox.QemuGuestAgent{
-		Enable: &enableAgent,
+	if agent.DisableFreeze {
+		cfg.Freeze = new(false)
 	}
+	if agent.FsTrim {
+		cfg.FsTrim = new(true)
+	}
+	return &cfg
 }
 
-func generateTags(rawTags string) *[]proxmox.Tag {
-	tags := make([]proxmox.Tag, 0)
+func generateTags(rawTags string) *proxmox.Tags {
+	tags := make(proxmox.Tags, 0)
 	if rawTags == "" {
 		return &tags
 	}
@@ -277,27 +303,68 @@ func generateTags(rawTags string) *[]proxmox.Tag {
 	return &tags
 }
 
-func generateProxmoxNetworkAdapters(nics []NICConfig) proxmox.QemuDevices {
-	devs := make(proxmox.QemuDevices)
-	for idx := range nics {
-		devs[idx] = make(proxmox.QemuDevice)
-		setDeviceParamIfDefined(devs[idx], "model", nics[idx].Model)
-		setDeviceParamIfDefined(devs[idx], "macaddr", nics[idx].MACAddress)
-		setDeviceParamIfDefined(devs[idx], "bridge", nics[idx].Bridge)
-		setDeviceParamIfDefined(devs[idx], "tag", nics[idx].VLANTag)
-
-		if nics[idx].Firewall {
-			devs[idx]["firewall"] = nics[idx].Firewall
-		}
-
-		if nics[idx].MTU > 0 {
-			devs[idx]["mtu"] = nics[idx].MTU
-		}
-		if nics[idx].PacketQueues > 0 {
-			devs[idx]["queues"] = nics[idx].PacketQueues
-		}
+// Boot priority, example: "order=virtio0;ide2;net0", virtio0:Disk0 -> ide0:CDROM -> net0:Network
+func generateBoot(rawBoot string) *proxmox.BootOrder {
+	if rawBoot == "" {
+		return nil
 	}
-	return devs
+	raws := strings.Split(strings.TrimPrefix(rawBoot, "order="), ";")
+	order := make(proxmox.BootOrder, len(raws))
+	for i := range raws {
+		order[i] = proxmox.BootDevice(raws[i])
+	}
+	return &order
+}
+
+func generateProxmoxNetworkAdapters(nics []NICConfig, vmID proxmox.GuestID) (proxmox.QemuNetworkInterfaces, *packersdk.MultiError) {
+	devs := make(proxmox.QemuNetworkInterfaces)
+	for i := range nics {
+		var dev proxmox.QemuNetworkInterface
+		if v := nics[i].Model; v != "" {
+			tmp := proxmox.QemuNetworkModel(v)
+			dev.Model = &tmp
+		}
+		if v := nics[i].MACAddress; v == "repeatable" {
+			mac := repeatableMAC(vmID, i)
+			dev.MAC = &mac
+		} else if v != "" {
+			mac, err := net.ParseMAC(v)
+			if err != nil {
+				return nil, &packersdk.MultiError{Errors: []error{err}}
+			}
+			dev.MAC = &mac
+		}
+		if v := nics[i].Bridge; v != "" {
+			dev.Bridge = &v
+		}
+		if v := nics[i].VLANTag; v != "" {
+			vLan, err := strconv.ParseUint(v, 10, 64)
+			if err != nil {
+				return nil, &packersdk.MultiError{Errors: []error{err}}
+			}
+			tmp := proxmox.Vlan(vLan)
+			dev.NativeVlan = &tmp
+		}
+		if v := nics[i].Firewall; v {
+			dev.Firewall = &v
+		}
+		if v := nics[i].MTU; v > 0 {
+			var mtu proxmox.QemuMTU
+			if v == 1 {
+				mtu.Inherit = true
+			} else {
+				mtu.Value = proxmox.MTU(v)
+			}
+			dev.MTU = &mtu
+		}
+		if v := nics[i].PacketQueues; v > 0 {
+			tmp := proxmox.QemuNetworkQueue(v)
+			dev.MultiQueue = &tmp
+		}
+
+		devs[proxmox.QemuNetworkInterfaceID(i)] = dev
+	}
+	return devs, nil
 }
 
 func generateProxmoxDisks(disks []diskConfig, isos []ISOsConfig, cloneSourceDisks []string) (*packersdk.MultiError, []string, *proxmox.QemuStorages) {
@@ -329,13 +396,17 @@ func generateProxmoxDisks(disks []diskConfig, isos []ISOsConfig, cloneSourceDisk
 			// if a static assignment has been defined
 			if isos[idx].Index != "" {
 				// IsoFile struct parses the ISO File and Storage Pool as separate fields.
-				isoFile := strings.Split(isos[idx].ISOFile, ":iso/")
+				storage, file, ok := strings.Cut(isos[idx].ISOFile, ":iso/")
+				if !ok {
+					errs = packersdk.MultiErrorAppend(errs, fmt.Errorf("iso_file %q does not match \"<storage>:iso/<ISO filename>\"", isos[idx].ISOFile))
+					continue
+				}
 
 				// define QemuCdRom containing isoFile properties
 				cdrom := &proxmox.QemuCdRom{
 					Iso: &proxmox.IsoFile{
-						File:    isoFile[1],
-						Storage: isoFile[0],
+						File:    file,
+						Storage: storage,
 					},
 				}
 
@@ -415,8 +486,8 @@ func generateProxmoxDisks(disks []diskConfig, isos []ISOsConfig, cloneSourceDisk
 		}
 	}
 
-	// Map Hard Disks
-	for idx := range disks {
+	// Map Hard Disks, the ones with a fixed index first so the others do not take their slots
+	for _, idx := range indexedDisksFirst(disks) {
 		tmpSize, _ := strconv.ParseInt(disks[idx].Size[:len(disks[idx].Size)-1], 10, 0)
 		size := proxmox.QemuDiskSize(0)
 		switch disks[idx].Size[len(disks[idx].Size)-1:] {
@@ -446,6 +517,12 @@ func generateProxmoxDisks(disks []diskConfig, isos []ISOsConfig, cloneSourceDisk
 					Backup:          backup,
 					Replicate:       replicate,
 				},
+			}
+			if disks[idx].Index != "" {
+				if err := setDiskSlot(&ideDisks, "ide", disks[idx].Index, &dev); err != nil {
+					errs = packersdk.MultiErrorAppend(errs, err)
+				}
+				continue
 			}
 			for {
 				log.Printf("Mapping Disk to ide%d", ideCount)
@@ -489,6 +566,12 @@ func generateProxmoxDisks(disks []diskConfig, isos []ISOsConfig, cloneSourceDisk
 					ReadOnly:        disks[idx].ReadOnly,
 				},
 			}
+			if disks[idx].Index != "" {
+				if err := setDiskSlot(&scsiDisks, "scsi", disks[idx].Index, &dev); err != nil {
+					errs = packersdk.MultiErrorAppend(errs, err)
+				}
+				continue
+			}
 			for {
 				log.Printf("Mapping Disk to scsi%d", scsiCount)
 				if scsiCount > 30 {
@@ -522,6 +605,12 @@ func generateProxmoxDisks(disks []diskConfig, isos []ISOsConfig, cloneSourceDisk
 					Backup:          backup,
 					Replicate:       replicate,
 				},
+			}
+			if disks[idx].Index != "" {
+				if err := setDiskSlot(&sataDisks, "sata", disks[idx].Index, &dev); err != nil {
+					errs = packersdk.MultiErrorAppend(errs, err)
+				}
+				continue
 			}
 			for {
 				if sataCount > 5 {
@@ -558,6 +647,12 @@ func generateProxmoxDisks(disks []diskConfig, isos []ISOsConfig, cloneSourceDisk
 					ReadOnly:        disks[idx].ReadOnly,
 				},
 			}
+			if disks[idx].Index != "" {
+				if err := setDiskSlot(&virtIODisks, "virtio", disks[idx].Index, &dev); err != nil {
+					errs = packersdk.MultiErrorAppend(errs, err)
+				}
+				continue
+			}
 			for {
 				log.Printf("Mapping Disk to virtio%d", virtIOCount)
 				if virtIOCount > 15 {
@@ -587,13 +682,17 @@ func generateProxmoxDisks(disks []diskConfig, isos []ISOsConfig, cloneSourceDisk
 			// if a static assignment has not been defined
 			if isos[idx].Index == "" {
 				// IsoFile struct parses the ISO File and Storage Pool as separate fields.
-				isoFile := strings.Split(isos[idx].ISOFile, ":iso/")
+				storage, file, ok := strings.Cut(isos[idx].ISOFile, ":iso/")
+				if !ok {
+					errs = packersdk.MultiErrorAppend(errs, fmt.Errorf("iso_file %q does not match \"<storage>:iso/<ISO filename>\"", isos[idx].ISOFile))
+					continue
+				}
 
 				// define QemuCdRom containing isoFile properties
 				cdrom := &proxmox.QemuCdRom{
 					Iso: &proxmox.IsoFile{
-						File:    isoFile[1],
-						Storage: isoFile[0],
+						File:    file,
+						Storage: storage,
 					},
 				}
 
@@ -681,25 +780,154 @@ func generateProxmoxDisks(disks []diskConfig, isos []ISOsConfig, cloneSourceDisk
 	return errs, warnings, &qemuStorages
 }
 
-func generateProxmoxPCIDeviceMap(devices []pciDeviceConfig) proxmox.QemuDevices {
-	devs := make(proxmox.QemuDevices)
-	for idx := range devices {
-		devs[idx] = make(proxmox.QemuDevice)
-		setDeviceParamIfDefined(devs[idx], "host", devices[idx].Host)
-		setDeviceParamIfDefined(devs[idx], "device-id", devices[idx].DeviceID)
-		setDeviceParamIfDefined(devs[idx], "mapping", devices[idx].Mapping)
-		setDeviceParamIfDefined(devs[idx], "mdev", devices[idx].MDEV)
-		setDeviceParamIfDefined(devs[idx], "romfile", devices[idx].ROMFile)
-		setDeviceParamIfDefined(devs[idx], "sub-device-id", devices[idx].SubDeviceID)
-		setDeviceParamIfDefined(devs[idx], "sub-vendor-id", devices[idx].SubVendorID)
-		setDeviceParamIfDefined(devs[idx], "vendor-id", devices[idx].VendorID)
+// indexedDisksFirst returns the disk positions with the disks that have a fixed index first.
+func indexedDisksFirst(disks []diskConfig) []int {
+	order := make([]int, 0, len(disks))
+	for i := range disks {
+		if disks[i].Index != "" {
+			order = append(order, i)
+		}
+	}
+	for i := range disks {
+		if disks[i].Index == "" {
+			order = append(order, i)
+		}
+	}
+	return order
+}
 
-		devs[idx]["pcie"] = strconv.FormatBool(devices[idx].PCIe)
-		devs[idx]["rombar"] = strconv.FormatBool(!devices[idx].HideROMBAR)
-		devs[idx]["x-vga"] = strconv.FormatBool(devices[idx].XVGA)
-		devs[idx]["legacy-igd"] = strconv.FormatBool(devices[idx].LegacyIGD)
+// setDiskSlot puts a disk into the slot its index names. On a clone the slot may hold a disk of the source VM; the
+// disk then replaces that slot's settings, which grows the inherited disk to the configured size.
+func setDiskSlot(bus any, busType, index string, dev any) error {
+	i, err := strconv.Atoi(index)
+	if err != nil {
+		return fmt.Errorf("disk index %q is not a number", index)
+	}
+	slot := reflect.ValueOf(bus).Elem().FieldByName(fmt.Sprintf("Disk_%d", i))
+	if !slot.IsValid() {
+		return fmt.Errorf("disk index %d is out of range for %s", i, busType)
+	}
+	if !slot.IsNil() {
+		return fmt.Errorf("%s%d is assigned twice", busType, i)
+	}
+	slot.Set(reflect.ValueOf(dev))
+	return nil
+}
+
+// repeatableMAC derives a MAC address from the VM ID and NIC index under the Linux vendor prefix 00:18:59, as
+// proxmox-api-go did before it dropped "repeatable". It assumes fewer than 32 NICs per VM.
+func repeatableMAC(vmID proxmox.GuestID, nicID int) net.HardwareAddr {
+	pairing := int(vmID)<<5 | nicID
+	return net.HardwareAddr{0x00, 0x18, 0x59, byte(pairing >> 16), byte(pairing >> 8), byte(pairing)}
+}
+
+func generateProxmoxPCIDeviceMap(devices []pciDeviceConfig) proxmox.QemuPciDevices {
+	devs := make(proxmox.QemuPciDevices, len(devices))
+	for i := range devices {
+		if needsRawPCI(devices[i]) {
+			continue
+		}
+		var deviceID *proxmox.PciDeviceID
+		if v := devices[i].DeviceID; v != "" {
+			deviceID = (*proxmox.PciDeviceID)(&v)
+		}
+		var subDeviceID *proxmox.PciSubDeviceID
+		if v := devices[i].SubDeviceID; v != "" {
+			subDeviceID = (*proxmox.PciSubDeviceID)(&v)
+		}
+		var vendorID *proxmox.PciVendorID
+		if v := devices[i].VendorID; v != "" {
+			vendorID = (*proxmox.PciVendorID)(&v)
+		}
+		var subVendorID *proxmox.PciSubVendorID
+		if v := devices[i].SubVendorID; v != "" {
+			subVendorID = (*proxmox.PciSubVendorID)(&v)
+		}
+		romBar := !devices[i].HideROMBAR
+		primaryGPU := devices[i].XVGA
+		pCIE := devices[i].PCIe
+
+		if v := devices[i].Host; v != "" {
+			vv := proxmox.PciID(v)
+			devs[proxmox.QemuPciID(i)] = proxmox.QemuPci{
+				Raw: &proxmox.QemuPciRaw{
+					DeviceID:    deviceID,
+					ID:          &vv,
+					PCIe:        &pCIE,
+					PrimaryGPU:  &primaryGPU,
+					ROMbar:      &romBar,
+					SubDeviceID: subDeviceID,
+					SubVendorID: subVendorID,
+					VendorID:    vendorID}}
+			continue
+		}
+		if v := devices[i].Mapping; v != "" {
+			vv := proxmox.ResourceMappingPciID(v)
+			devs[proxmox.QemuPciID(i)] = proxmox.QemuPci{
+				Mapping: &proxmox.QemuPciMapping{
+					DeviceID:    deviceID,
+					ID:          &vv,
+					PCIe:        &pCIE,
+					PrimaryGPU:  &primaryGPU,
+					ROMbar:      &romBar,
+					SubDeviceID: subDeviceID,
+					SubVendorID: subVendorID,
+					VendorID:    vendorID}}
+			continue
+		}
 	}
 	return devs
+}
+
+// cpuModel returns the CPU model of a cpu_type. proxmox-api-go knows only some CPU flags and none of the other cpu
+// options, so a cpu_type with options is written as raw config after the VM is created.
+func cpuModel(cpuType string) string {
+	model, _, _ := strings.Cut(cpuType, ",")
+	return model
+}
+
+// needsRawPCI reports whether a device uses options proxmox-api-go cannot model yet (Telmate/proxmox-api-go#526).
+func needsRawPCI(d pciDeviceConfig) bool {
+	return d.MDEV != "" || d.ROMFile != "" || d.LegacyIGD
+}
+
+// generateRawPCIDevices builds the hostpciN config lines for the devices needsRawPCI selects, in the format the
+// earlier proxmox-api-go sent, so those options keep working.
+func generateRawPCIDevices(devices []pciDeviceConfig) map[string]interface{} {
+	raw := make(map[string]interface{})
+	for i, d := range devices {
+		if !needsRawPCI(d) {
+			continue
+		}
+		var opts []string
+		add := func(key, value string) {
+			if value != "" {
+				opts = append(opts, key+"="+value)
+			}
+		}
+		add("host", d.Host)
+		add("mapping", d.Mapping)
+		add("device-id", d.DeviceID)
+		add("mdev", d.MDEV)
+		add("romfile", d.ROMFile)
+		add("sub-device-id", d.SubDeviceID)
+		add("sub-vendor-id", d.SubVendorID)
+		add("vendor-id", d.VendorID)
+		opts = append(opts,
+			"pcie="+boolToFlag(d.PCIe),
+			"rombar="+boolToFlag(!d.HideROMBAR),
+			"x-vga="+boolToFlag(d.XVGA),
+			"legacy-igd="+boolToFlag(d.LegacyIGD))
+		raw[fmt.Sprintf("hostpci%d", i)] = strings.Join(opts, ",")
+	}
+	return raw
+}
+
+func boolToFlag(b bool) string {
+	if b {
+		return "1"
+	}
+	return "0"
 }
 
 func generateProxmoxSerials(serials []string) proxmox.SerialInterfaces {
@@ -719,17 +947,26 @@ func generateProxmoxSerials(serials []string) proxmox.SerialInterfaces {
 	return devs
 }
 
-func generateProxmoxRng0(rng0 rng0Config) proxmox.QemuDevice {
-	dev := make(proxmox.QemuDevice)
-	setDeviceParamIfDefined(dev, "source", rng0.Source)
+func generateProxmoxRng0(rng0 rng0Config) *proxmox.VirtIoRNG {
+	if rng0.Source == "" {
+		return nil
+	}
+	var source proxmox.EntropySource
+	err := source.Parse(rng0.Source)
+	if err != nil {
+		return nil
+	}
+
+	dev := proxmox.VirtIoRNG{
+		Source: &source}
 
 	if rng0.MaxBytes >= 0 {
-		dev["max_bytes"] = rng0.MaxBytes
+		dev.Limit = new(uint(rng0.MaxBytes))
 	}
 	if rng0.Period > 0 {
-		dev["period"] = rng0.Period
+		dev.Period = new(time.Duration(rng0.Period) * time.Millisecond)
 	}
-	return dev
+	return &dev
 }
 
 func generateProxmoxVga(vga vgaConfig) proxmox.QemuDevice {
@@ -742,21 +979,26 @@ func generateProxmoxVga(vga vgaConfig) proxmox.QemuDevice {
 	return dev
 }
 
-func generateProxmoxEfi(efi efiConfig) proxmox.QemuDevice {
-	dev := make(proxmox.QemuDevice)
-	setDeviceParamIfDefined(dev, "storage", efi.EFIStoragePool)
-	setDeviceParamIfDefined(dev, "efitype", efi.EFIType)
-	setDeviceParamIfDefined(dev, "format", efi.EFIFormat)
-	// efi.PreEnrolledKeys can be false, but we only want to set pre-enrolled-keys=0
-	// when other EFI options are set.
-	if len(dev) > 0 {
-		if efi.PreEnrolledKeys {
-			dev["pre-enrolled-keys"] = "1"
-		} else {
-			dev["pre-enrolled-keys"] = "0"
-		}
+func generateProxmoxEfi(efi efiConfig) *proxmox.EfiDisk {
+	if efi.EFIStoragePool == "" {
+		return nil
 	}
-	return dev
+
+	dev := proxmox.EfiDisk{
+		PreEnrolledKeys: new(efi.PreEnrolledKeys),
+		Storage:         new(proxmox.StorageName(efi.EFIStoragePool)),
+	}
+
+	switch efi.EFIType {
+	case "2m":
+		dev.Type = new(proxmox.EfiDiskType2M)
+	case "4m":
+		dev.Type = new(proxmox.EfiDiskType4M)
+	}
+	if efi.EFIFormat != "" {
+		dev.Format = new(proxmox.QemuDiskFormat(efi.EFIFormat))
+	}
+	return &dev
 }
 
 func generateProxmoxTpm(tpm tpmConfig) *proxmox.TpmState {
@@ -779,13 +1021,9 @@ func setDeviceParamIfDefined(dev proxmox.QemuDevice, key, value string) {
 	}
 }
 
-func isDuplicateIDError(err error) bool {
-	return strings.Contains(err.Error(), "already exists on node")
-}
-
 type startedVMCleaner interface {
-	StopVm(*proxmox.VmRef) (string, error)
-	DeleteVm(*proxmox.VmRef) (string, error)
+	StopVm(context.Context, *proxmox.VmRef) (string, error)
+	DeleteVm(context.Context, *proxmox.VmRef) (string, error)
 }
 
 var _ startedVMCleaner = &proxmox.Client{}
@@ -809,14 +1047,14 @@ func (s *stepStartVM) Cleanup(state multistep.StateBag) {
 
 	// Destroy the server we just created
 	ui.Say("Stopping VM")
-	_, err := client.StopVm(vmRef)
+	_, err := client.StopVm(context.Background(), vmRef)
 	if err != nil {
 		ui.Error(fmt.Sprintf("Error stopping VM. Please stop and delete it manually: %s", err))
 		return
 	}
 
 	ui.Say("Deleting VM")
-	_, err = client.DeleteVm(vmRef)
+	_, err = client.DeleteVm(context.Background(), vmRef)
 	if err != nil {
 		ui.Error(fmt.Sprintf("Error deleting VM. Please delete it manually: %s", err))
 		return

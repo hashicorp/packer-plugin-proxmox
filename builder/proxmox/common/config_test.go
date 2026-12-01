@@ -9,7 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Telmate/proxmox-api-go/proxmox"
 	packersdk "github.com/hashicorp/packer-plugin-sdk/packer"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func mandatoryConfig(t *testing.T) map[string]interface{} {
@@ -60,6 +63,47 @@ func TestAgentSetToFalse(t *testing.T) {
 
 	if c.Agent.False() != true {
 		t.Errorf("Expected Agent to be false, got %t", c.Agent.True())
+	}
+	assert.True(t, c.GuestAgent.Enabled.False(), "the deprecated qemu_agent carries over to qemu_guest_agent.enabled")
+}
+
+func TestGuestAgentConfig(t *testing.T) {
+	testCases := []struct {
+		name        string
+		agent       map[string]interface{}
+		legacy      interface{}
+		expectError bool
+		expected    *proxmox.QemuGuestAgent
+	}{
+		{name: "unset keeps only enable", expected: &proxmox.QemuGuestAgent{Enable: new(true)}},
+		{name: "disabled", agent: map[string]interface{}{"enabled": false}, expected: &proxmox.QemuGuestAgent{Enable: new(false)}},
+		{
+			name:     "all options",
+			agent:    map[string]interface{}{"type": "isa", "disable_freeze": true, "fstrim": true},
+			expected: &proxmox.QemuGuestAgent{Enable: new(true), Type: new(proxmox.QemuGuestAgentType_Isa), Freeze: new(false), FsTrim: new(true)},
+		},
+		{name: "invalid type", agent: map[string]interface{}{"type": "serial"}, expectError: true},
+		{name: "legacy and block agree", agent: map[string]interface{}{"enabled": false}, legacy: false, expected: &proxmox.QemuGuestAgent{Enable: new(false)}},
+		{name: "legacy and block disagree", agent: map[string]interface{}{"enabled": true}, legacy: false, expectError: true},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := mandatoryConfig(t)
+			if tc.agent != nil {
+				cfg["qemu_guest_agent"] = tc.agent
+			}
+			if tc.legacy != nil {
+				cfg["qemu_agent"] = tc.legacy
+			}
+			var c Config
+			_, _, err := c.Prepare(&c, cfg)
+			if tc.expectError {
+				assert.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.expected, generateAgentConfig(c.GuestAgent))
+		})
 	}
 }
 
@@ -647,6 +691,14 @@ func TestPCIDeviceMapping(t *testing.T) {
 			machine: "pc",
 			vga: vgaConfig{
 				Type: "none",
+			},
+		},
+		// Options proxmox-api-go cannot model are written as raw config
+		{
+			pciDeviceConfig: pciDeviceConfig{
+				Host:    "0000:03:00.0",
+				MDEV:    "nvidia-63",
+				ROMFile: "vbios.bin",
 			},
 		},
 		// PCIe

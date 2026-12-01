@@ -63,6 +63,8 @@
 - `cpu_type` (string) - The CPU type to emulate. See the Proxmox API
   documentation for the complete list of accepted values. For best
   performance, set this to `host`. Defaults to `kvm64`.
+  Further options of the Proxmox `cpu` setting can follow after a comma, for example
+  `EPYC-Genoa,flags=+nested-virt;+aes` or `host,hidden=1`; Proxmox validates them.
 
 - `sockets` (uint8) - How many CPU sockets to give the virtual machine.
   Defaults to `1`
@@ -72,7 +74,8 @@
 
 - `os` (string) - The operating system. Can be `wxp`, `w2k`, `w2k3`, `w2k8`,
   `wvista`, `win7`, `win8`, `win10`, `l24` (Linux 2.4), `l26` (Linux 2.6+),
-  `solaris` or `other`. Defaults to `other`.
+  `solaris` or `other`. When not set, an ISO build gets the Proxmox default `other` and a clone keeps the OS type
+  of its source.
 
 - `bios` (string) - Set the machine bios. This can be set to ovmf or seabios. The default value is seabios.
 
@@ -106,9 +109,12 @@
     ]
     ```
 
-- `qemu_agent` (boolean) - Enables QEMU Agent option for this VM. When enabled,
+- `qemu_agent` (boolean) - Deprecated: use `enabled` in the `qemu_guest_agent` block instead.
+  Enables QEMU Agent option for this VM. When enabled,
   then `qemu-guest-agent` must be installed on the guest. When disabled, then
   `ssh_host` should be used. Defaults to `true`.
+
+- `qemu_guest_agent` (agentConfig) - QEMU Guest Agent settings. See [QEMU Guest Agent](#qemu-guest-agent).
 
 - `scsi_controller` (string) - The SCSI controller model to emulate. Can be `lsi`,
   `lsi53c810`, `virtio-scsi-pci`, `virtio-scsi-single`, `megasas`, or `pvscsi`.

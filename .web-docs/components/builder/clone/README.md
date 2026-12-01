@@ -200,6 +200,8 @@ boot time.
 - `cpu_type` (string) - The CPU type to emulate. See the Proxmox API
   documentation for the complete list of accepted values. For best
   performance, set this to `host`. Defaults to `kvm64`.
+  Further options of the Proxmox `cpu` setting can follow after a comma, for example
+  `EPYC-Genoa,flags=+nested-virt;+aes` or `host,hidden=1`; Proxmox validates them.
 
 - `sockets` (uint8) - How many CPU sockets to give the virtual machine.
   Defaults to `1`
@@ -209,7 +211,8 @@ boot time.
 
 - `os` (string) - The operating system. Can be `wxp`, `w2k`, `w2k3`, `w2k8`,
   `wvista`, `win7`, `win8`, `win10`, `l24` (Linux 2.4), `l26` (Linux 2.6+),
-  `solaris` or `other`. Defaults to `other`.
+  `solaris` or `other`. When not set, an ISO build gets the Proxmox default `other` and a clone keeps the OS type
+  of its source.
 
 - `bios` (string) - Set the machine bios. This can be set to ovmf or seabios. The default value is seabios.
 
@@ -243,9 +246,12 @@ boot time.
     ]
     ```
 
-- `qemu_agent` (boolean) - Enables QEMU Agent option for this VM. When enabled,
+- `qemu_agent` (boolean) - Deprecated: use `enabled` in the `qemu_guest_agent` block instead.
+  Enables QEMU Agent option for this VM. When enabled,
   then `qemu-guest-agent` must be installed on the guest. When disabled, then
   `ssh_host` should be used. Defaults to `true`.
+
+- `qemu_guest_agent` (agentConfig) - QEMU Guest Agent settings. See [QEMU Guest Agent](#qemu-guest-agent).
 
 - `scsi_controller` (string) - The SCSI controller model to emulate. Can be `lsi`,
   `lsi53c810`, `virtio-scsi-pci`, `virtio-scsi-single`, `megasas`, or `pvscsi`.
@@ -426,6 +432,11 @@ Example:
 
 - `type` (string) - The type of disk. Can be `scsi`, `sata`, `virtio` or
   `ide`. Defaults to `scsi`.
+
+- `index` (string) - The bus index of the disk, for example `0` for `scsi0`. When not set, the disk gets the next free index.
+  On `proxmox-clone`, a disk with the index of a disk of the source VM updates that disk instead of adding
+  one: a larger `disk_size` grows it, a smaller one is ignored. Keep `storage_pool` and `format` of the source disk, otherwise Proxmox
+  moves the disk.
 
 - `storage_pool` (string) - Required. Name of the Proxmox storage pool
   to store the virtual machine disk on. A `local-lvm` pool is allocated
@@ -793,6 +804,45 @@ boot time.
 - `cd_label` (string) - CD Label
 
 <!-- End of code generated from the comments of the CDConfig struct in multistep/commonsteps/extra_iso_config.go; -->
+
+
+### QEMU Guest Agent
+
+<!-- Code generated from the comments of the agentConfig struct in builder/proxmox/common/config.go; DO NOT EDIT MANUALLY -->
+
+Set the QEMU Guest Agent options. Options that are not set keep the Proxmox default.
+
+HCL2 example:
+
+```hcl
+
+	qemu_guest_agent {
+	  enabled        = true
+	  type           = "isa"
+	  disable_freeze = true
+	  fstrim         = true
+	}
+
+```
+
+<!-- End of code generated from the comments of the agentConfig struct in builder/proxmox/common/config.go; -->
+
+
+#### Optional:
+
+<!-- Code generated from the comments of the agentConfig struct in builder/proxmox/common/config.go; DO NOT EDIT MANUALLY -->
+
+- `enabled` (boolean) - Enable the QEMU Guest Agent for this VM. When enabled, `qemu-guest-agent` must be installed on the guest.
+  When disabled, `ssh_host` should be used. Defaults to `true`.
+
+- `type` (string) - The agent's interface, `virtio` or `isa`. `isa` lets NetBSD, OpenBSD and Solaris guests use the agent.
+  Defaults to the Proxmox default, `virtio`.
+
+- `disable_freeze` (bool) - Do not freeze the guest filesystems during backups. Defaults to `false`.
+
+- `fstrim` (bool) - Run fstrim after a disk is moved or the VM is migrated. Defaults to `false`.
+
+<!-- End of code generated from the comments of the agentConfig struct in builder/proxmox/common/config.go; -->
 
 
 ### EFI Config

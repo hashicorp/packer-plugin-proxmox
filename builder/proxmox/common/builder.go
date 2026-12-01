@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 
 	"github.com/Telmate/proxmox-api-go/proxmox"
 	"github.com/hashicorp/packer-plugin-sdk/communicator"
@@ -37,7 +38,7 @@ type Builder struct {
 
 func (b *Builder) Run(ctx context.Context, ui packersdk.Ui, hook packersdk.Hook, state multistep.StateBag) (packersdk.Artifact, error) {
 	var err error
-	b.proxmoxClient, err = newProxmoxClient(b.config)
+	b.proxmoxClient, err = newProxmoxClient(ctx, b.config)
 	if err != nil {
 		return nil, err
 	}
@@ -148,43 +149,68 @@ func commHost(host string) func(state multistep.StateBag) (string, error) {
 // Reads the first non-loopback interface's IP address from the VM.
 // qemu-guest-agent package must be installed on the VM
 func getVMIP(state multistep.StateBag) (string, error) {
-	client := state.Get("proxmoxClient").(*proxmox.Client)
+	client := state.Get("proxmoxClient").(*proxmox.Client).New()
 	config := state.Get("config").(*Config)
 	vmRef := state.Get("vmRef").(*proxmox.VmRef)
 
-	ifs, err := client.GetVmAgentNetworkInterfaces(vmRef)
+	rawAdapters, agentState, err := client.QemuAgent.NetworkInterfaces(context.Background(), *vmRef)
 	if err != nil {
+		return "", err
+	}
+	if err := agentStateError(agentState); err != nil {
 		return "", err
 	}
 
 	if config.VMInterface != "" {
-		for _, iface := range ifs {
-			if config.VMInterface != iface.Name {
-				continue
-			}
-
-			for _, addr := range iface.IpAddresses {
-				if addr.IsLoopback() {
-					continue
-				}
-				return addr.String(), nil
-			}
-			return "", fmt.Errorf("interface %s only has loopback addresses", config.VMInterface)
+		rawAdapter, ok := rawAdapters.SelectName(config.VMInterface)
+		if !ok {
+			return "", fmt.Errorf("interface %s not found in VM", config.VMInterface)
 		}
-		return "", fmt.Errorf("interface %s not found in VM", config.VMInterface)
+		if ip := pickIP(rawAdapter.GetIpAddresses()); ip != nil {
+			return ip.String(), nil
+		}
+		return "", fmt.Errorf("interface %s has no usable IP address", config.VMInterface)
 	}
 
-	for _, iface := range ifs {
-		for _, addr := range iface.IpAddresses {
-			if addr.IsLoopback() {
-				continue
-			}
-			if addr.To4() == nil {
-				continue
-			}
-			return addr.String(), nil
-		}
+	var addresses []net.IP
+	for _, adapter := range rawAdapters.Get() {
+		addresses = append(addresses, adapter.IpAddresses...)
 	}
-
+	if ip := pickIP(addresses); ip != nil {
+		return ip.String(), nil
+	}
 	return "", fmt.Errorf("found no IP addresses on VM")
+}
+
+// pickIP returns the first usable IPv4 address, or else the first usable IPv6 address, so dual-stack VMs keep
+// connecting over IPv4 and IPv6-only VMs work. Unique local IPv6 addresses (fc00::/7) count as usable.
+func pickIP(addresses []net.IP) net.IP {
+	var v6 net.IP
+	for _, ip := range addresses {
+		if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsMulticast() || ip.IsUnspecified() {
+			continue
+		}
+		if ip.To4() != nil {
+			return ip
+		}
+		if v6 == nil && ip.To16() != nil {
+			v6 = ip
+		}
+	}
+	return v6
+}
+
+// agentStateError turns the guest agent states without data into errors, so the communicator step retries instead of
+// reading interfaces that are not there yet.
+func agentStateError(state proxmox.GuestAgentState) error {
+	switch state {
+	case proxmox.GuestAgentStateRunning:
+		return nil
+	case proxmox.GuestAgentStateNotRunning:
+		return errors.New("guest agent is not running")
+	case proxmox.GuestAgentStateVmNotRunning:
+		return errors.New("VM is not running")
+	default:
+		return errors.New("guest agent state unknown")
+	}
 }

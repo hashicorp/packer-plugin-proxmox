@@ -19,7 +19,7 @@ type commandTyperMock struct {
 	sendkey func(*proxmox.VmRef, string) error
 }
 
-func (m commandTyperMock) Sendkey(ref *proxmox.VmRef, cmd string) error {
+func (m commandTyperMock) Sendkey(_ context.Context, ref *proxmox.VmRef, cmd string) error {
 	return m.sendkey(ref, cmd)
 }
 
@@ -60,6 +60,13 @@ func TestTypeBootCommand(t *testing.T) {
 			builderConfig:     &Config{BootConfig: bootcommand.BootConfig{BootCommand: []string{"<leftShiftOn>hello<rightAltOn>world<leftShiftOff><rightAltOff>"}}},
 			expectCallSendkey: true,
 			expectedKeysSent:  "shift-hshift-eshift-lshift-lshift-oshift-alt_r-wshift-alt_r-oshift-alt_r-rshift-alt_r-lshift-alt_r-d",
+			expectedAction:    multistep.ActionContinue,
+		},
+		{
+			name:              "macOS modifier names",
+			builderConfig:     &Config{BootConfig: bootcommand.BootConfig{BootCommand: []string{"<leftCommandOn>a<leftCommandOff><rightOptionOn>b<rightOptionOff>"}}},
+			expectCallSendkey: true,
+			expectedKeysSent:  "meta_l-aalt_r-b",
 			expectedAction:    multistep.ActionContinue,
 		},
 		{

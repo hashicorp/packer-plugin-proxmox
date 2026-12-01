@@ -1,0 +1,18 @@
+<!-- Code generated from the comments of the agentConfig struct in builder/proxmox/common/config.go; DO NOT EDIT MANUALLY -->
+
+Set the QEMU Guest Agent options. Options that are not set keep the Proxmox default.
+
+HCL2 example:
+
+```hcl
+
+	qemu_guest_agent {
+	  enabled        = true
+	  type           = "isa"
+	  disable_freeze = true
+	  fstrim         = true
+	}
+
+```
+
+<!-- End of code generated from the comments of the agentConfig struct in builder/proxmox/common/config.go; -->

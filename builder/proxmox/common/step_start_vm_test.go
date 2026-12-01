@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/Telmate/proxmox-api-go/proxmox"
 	"github.com/hashicorp/packer-plugin-sdk/common"
@@ -20,10 +21,10 @@ type startedVMCleanerMock struct {
 	deleteVm func() (string, error)
 }
 
-func (m startedVMCleanerMock) StopVm(*proxmox.VmRef) (string, error) {
+func (m startedVMCleanerMock) StopVm(context.Context, *proxmox.VmRef) (string, error) {
 	return m.stopVm()
 }
-func (m startedVMCleanerMock) DeleteVm(*proxmox.VmRef) (string, error) {
+func (m startedVMCleanerMock) DeleteVm(context.Context, *proxmox.VmRef) (string, error) {
 	return m.deleteVm()
 }
 
@@ -114,38 +115,48 @@ func TestCleanupStartVM(t *testing.T) {
 }
 
 type startVMMock struct {
-	create      func(*proxmox.VmRef, proxmox.ConfigQemu, multistep.StateBag) error
+	create      func(proxmox.ConfigQemu, multistep.StateBag) (*proxmox.VmRef, error)
 	startVm     func(*proxmox.VmRef) (string, error)
-	setVmConfig func(*proxmox.VmRef, map[string]interface{}) (interface{}, error)
-	getNextID   func(id int) (int, error)
+	stopVm      func(*proxmox.VmRef) (string, error)
+	getNextID   func() (proxmox.GuestID, error)
 	getVmConfig func(vmr *proxmox.VmRef) (vmConfig map[string]interface{}, err error)
+	getVmState  func(vmr *proxmox.VmRef) (vmState map[string]interface{}, err error)
+	setVmConfig func(vmr *proxmox.VmRef, params map[string]interface{}) (interface{}, error)
 	checkVmRef  func(vmr *proxmox.VmRef) (err error)
-	getVmByName func(vmName string) (vmrs []*proxmox.VmRef, err error)
+	getVmByName func(vmName proxmox.GuestName) (vmrs []*proxmox.VmRef, err error)
 	deleteVm    func(vmr *proxmox.VmRef) (exitStatus string, err error)
 }
 
-func (m *startVMMock) Create(vmRef *proxmox.VmRef, config proxmox.ConfigQemu, state multistep.StateBag) error {
-	return m.create(vmRef, config, state)
+var _ vmStarter = &startVMMock{}
+
+func (m *startVMMock) Create(_ context.Context, config proxmox.ConfigQemu, state multistep.StateBag) (*proxmox.VmRef, error) {
+	return m.create(config, state)
 }
-func (m *startVMMock) StartVm(vmRef *proxmox.VmRef) (string, error) {
+func (m *startVMMock) StartVm(_ context.Context, vmRef *proxmox.VmRef) (string, error) {
 	return m.startVm(vmRef)
 }
-func (m *startVMMock) SetVmConfig(vmRef *proxmox.VmRef, config map[string]interface{}) (interface{}, error) {
-	return m.setVmConfig(vmRef, config)
+func (m *startVMMock) StopVm(_ context.Context, vmRef *proxmox.VmRef) (string, error) {
+	return m.stopVm(vmRef)
 }
-func (m *startVMMock) GetNextID(id int) (int, error) {
-	return m.getNextID(id)
+func (m *startVMMock) GetNextID(_ context.Context, _ *proxmox.GuestID) (proxmox.GuestID, error) {
+	return m.getNextID()
 }
-func (m *startVMMock) GetVmConfig(vmr *proxmox.VmRef) (map[string]interface{}, error) {
+func (m *startVMMock) GetVmConfig(_ context.Context, vmr *proxmox.VmRef) (map[string]interface{}, error) {
 	return m.getVmConfig(vmr)
 }
-func (m *startVMMock) CheckVmRef(vmr *proxmox.VmRef) (err error) {
+func (m *startVMMock) GetVmState(_ context.Context, vmr *proxmox.VmRef) (map[string]interface{}, error) {
+	return m.getVmState(vmr)
+}
+func (m *startVMMock) SetVmConfig(vmr *proxmox.VmRef, params map[string]interface{}) (interface{}, error) {
+	return m.setVmConfig(vmr, params)
+}
+func (m *startVMMock) CheckVmRef(_ context.Context, vmr *proxmox.VmRef) (err error) {
 	return m.checkVmRef(vmr)
 }
-func (m *startVMMock) GetVmRefsByName(vmName string) (vmrs []*proxmox.VmRef, err error) {
+func (m *startVMMock) GetVmRefsByName(_ context.Context, vmName proxmox.GuestName) (vmrs []*proxmox.VmRef, err error) {
 	return m.getVmByName(vmName)
 }
-func (m *startVMMock) DeleteVm(vmr *proxmox.VmRef) (exitStatus string, err error) {
+func (m *startVMMock) DeleteVm(_ context.Context, vmr *proxmox.VmRef) (exitStatus string, err error) {
 	return m.deleteVm(vmr)
 }
 
@@ -183,17 +194,11 @@ func TestStartVM(t *testing.T) {
 	for _, c := range cs {
 		t.Run(c.name, func(t *testing.T) {
 			mock := &startVMMock{
-				create: func(vmRef *proxmox.VmRef, config proxmox.ConfigQemu, state multistep.StateBag) error {
-					return nil
+				create: func(config proxmox.ConfigQemu, state multistep.StateBag) (*proxmox.VmRef, error) {
+					return proxmox.NewVmRef(100), nil
 				},
 				startVm: func(*proxmox.VmRef) (string, error) {
 					return "", nil
-				},
-				setVmConfig: func(*proxmox.VmRef, map[string]interface{}) (interface{}, error) {
-					return nil, nil
-				},
-				getNextID: func(id int) (int, error) {
-					return 1, nil
 				},
 			}
 			state := new(multistep.BasicStateBag)
@@ -205,96 +210,6 @@ func TestStartVM(t *testing.T) {
 			action := s.Run(context.TODO(), state)
 			if action != c.expectedAction {
 				t.Errorf("Expected action %s, got %s", c.expectedAction, action)
-			}
-		})
-	}
-}
-
-func TestStartVMRetryOnDuplicateID(t *testing.T) {
-	newDuplicateError := func(id int) error {
-		return fmt.Errorf("unable to create VM %d - VM %d already exists on node 'test'", id, id)
-	}
-	cs := []struct {
-		name                  string
-		config                *Config
-		createErrorGenerator  func(id int) error
-		expectedCallsToCreate int
-		expectedAction        multistep.StepAction
-	}{
-		{
-			name:                  "Succeed immediately if non-duplicate",
-			config:                &Config{},
-			createErrorGenerator:  func(id int) error { return nil },
-			expectedCallsToCreate: 1,
-			expectedAction:        multistep.ActionContinue,
-		},
-		{
-			name:                  "Fail immediately if duplicate and VMID explicitly configured",
-			config:                &Config{VMID: 1},
-			createErrorGenerator:  func(id int) error { return newDuplicateError(id) },
-			expectedCallsToCreate: 1,
-			expectedAction:        multistep.ActionHalt,
-		},
-		{
-			name:                  "Fail immediately if error not caused by duplicate ID",
-			config:                &Config{},
-			createErrorGenerator:  func(id int) error { return fmt.Errorf("Something else went wrong") },
-			expectedCallsToCreate: 1,
-			expectedAction:        multistep.ActionHalt,
-		},
-		{
-			name:   "Retry if error caused by duplicate ID",
-			config: &Config{},
-			createErrorGenerator: func(id int) error {
-				if id < 2 {
-					return newDuplicateError(id)
-				}
-				return nil
-			},
-			expectedCallsToCreate: 2,
-			expectedAction:        multistep.ActionContinue,
-		},
-		{
-			name:   "Retry only up to maxDuplicateIDRetries times",
-			config: &Config{},
-			createErrorGenerator: func(id int) error {
-				return newDuplicateError(id)
-			},
-			expectedCallsToCreate: maxDuplicateIDRetries,
-			expectedAction:        multistep.ActionHalt,
-		},
-	}
-
-	for _, c := range cs {
-		t.Run(c.name, func(t *testing.T) {
-			createCalls := 0
-			mock := &startVMMock{
-				create: func(vmRef *proxmox.VmRef, config proxmox.ConfigQemu, state multistep.StateBag) error {
-					createCalls++
-					return c.createErrorGenerator(vmRef.VmId())
-				},
-				startVm: func(*proxmox.VmRef) (string, error) {
-					return "", nil
-				},
-				setVmConfig: func(*proxmox.VmRef, map[string]interface{}) (interface{}, error) {
-					return nil, nil
-				},
-				getNextID: func(id int) (int, error) {
-					return createCalls + 1, nil
-				},
-			}
-			state := new(multistep.BasicStateBag)
-			state.Put("ui", packersdk.TestUi(t))
-			state.Put("config", c.config)
-			state.Put("proxmoxClient", mock)
-			s := stepStartVM{vmCreator: mock}
-
-			action := s.Run(context.TODO(), state)
-			if action != c.expectedAction {
-				t.Errorf("Expected action %s, got %s", c.expectedAction, action)
-			}
-			if createCalls != c.expectedCallsToCreate {
-				t.Errorf("Expected %d calls to create, got %d", c.expectedCallsToCreate, createCalls)
 			}
 		})
 	}
@@ -397,26 +312,23 @@ func TestStartVMWithForce(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			deleteWasCalled := false
 			mock := &startVMMock{
-				create: func(vmRef *proxmox.VmRef, config proxmox.ConfigQemu, state multistep.StateBag) error {
-					return nil
+				create: func(config proxmox.ConfigQemu, state multistep.StateBag) (*proxmox.VmRef, error) {
+					return proxmox.NewVmRef(100), nil
 				},
 				startVm: func(*proxmox.VmRef) (string, error) {
 					return "", nil
 				},
-				setVmConfig: func(*proxmox.VmRef, map[string]interface{}) (interface{}, error) {
-					return nil, nil
-				},
-				getNextID: func(id int) (int, error) {
-					return 101, nil
-				},
 				checkVmRef: func(vmr *proxmox.VmRef) (err error) {
 					return nil
 				},
-				getVmByName: func(vmName string) (vmrs []*proxmox.VmRef, err error) {
-					return c.mockGetVmRefsByName(vmName)
+				getVmByName: func(vmName proxmox.GuestName) (vmrs []*proxmox.VmRef, err error) {
+					return c.mockGetVmRefsByName(string(vmName))
 				},
 				getVmConfig: func(vmr *proxmox.VmRef) (config map[string]interface{}, err error) {
 					return c.mockGetVmConfig(vmr)
+				},
+				getVmState: func(vmr *proxmox.VmRef) (map[string]interface{}, error) {
+					return map[string]interface{}{"status": "stopped"}, nil
 				},
 				deleteVm: func(vmr *proxmox.VmRef) (exitStatus string, err error) {
 					deleteWasCalled = true
@@ -454,12 +366,14 @@ func TestStartVM_AssertInitialQuemuConfig(t *testing.T) {
 			config: &Config{
 				PCIDevices: []pciDeviceConfig{
 					{
+						Host:       "0000:00:1f.0",
 						HideROMBAR: false,
 					},
 				},
 			},
 			assertQemuConfig: func(t *testing.T, config proxmox.ConfigQemu) {
-				assert.Equal(t, "true", config.QemuPCIDevices[0]["rombar"])
+				assert.Equal(t, "0000:00:1f.0", config.PciDevices[0].Raw.ID.String())
+				assert.Equal(t, true, *config.PciDevices[0].Raw.ROMbar)
 			},
 		},
 	}
@@ -469,16 +383,13 @@ func TestStartVM_AssertInitialQuemuConfig(t *testing.T) {
 			startVMWasCalled := false
 			qemuConfig := proxmox.ConfigQemu{}
 			mock := &startVMMock{
-				create: func(vmRef *proxmox.VmRef, config proxmox.ConfigQemu, state multistep.StateBag) error {
+				create: func(config proxmox.ConfigQemu, state multistep.StateBag) (*proxmox.VmRef, error) {
 					qemuConfig = config
-					return nil
+					return proxmox.NewVmRef(100), nil
 				},
 				startVm: func(*proxmox.VmRef) (string, error) {
 					startVMWasCalled = true
 					return "", nil
-				},
-				getNextID: func(id int) (int, error) {
-					return 101, nil
 				},
 			}
 			state := new(multistep.BasicStateBag)
@@ -1431,4 +1342,169 @@ func TestGenerateProxmoxDisks(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestGenerateBoot(t *testing.T) {
+	assert.Nil(t, generateBoot(""))
+	assert.Equal(t, &proxmox.BootOrder{"virtio0", "ide2", "net0"}, generateBoot("order=virtio0;ide2;net0"))
+	assert.NoError(t, generateBoot("order=virtio0;ide2;net0").Validate())
+}
+
+func TestGenerateProxmoxRng0(t *testing.T) {
+	assert.Nil(t, generateProxmoxRng0(rng0Config{}))
+
+	rng := generateProxmoxRng0(rng0Config{Source: "/dev/urandom", MaxBytes: 1024, Period: 1000})
+	assert.Equal(t, "/dev/urandom", rng.Source.String())
+	assert.Equal(t, uint(1024), *rng.Limit)
+	assert.Equal(t, time.Second, *rng.Period)
+	assert.NoError(t, rng.Validate(nil))
+}
+
+func TestGenerateProxmoxEfi(t *testing.T) {
+	assert.Nil(t, generateProxmoxEfi(efiConfig{}))
+
+	efi := generateProxmoxEfi(efiConfig{EFIStoragePool: "local-lvm", EFIType: "4m", PreEnrolledKeys: true})
+	assert.Equal(t, proxmox.StorageName("local-lvm"), *efi.Storage)
+	assert.Equal(t, proxmox.EfiDiskType4M, *efi.Type)
+	assert.True(t, *efi.PreEnrolledKeys)
+	assert.NoError(t, efi.Validate(nil))
+}
+
+func TestRepeatableMAC(t *testing.T) {
+	// The value proxmox-api-go generated before it dropped "repeatable", so existing templates keep their MAC.
+	assert.Equal(t, "00:18:59:e7:c0:01", repeatableMAC(998912, 1).String())
+
+	nics, errs := generateProxmoxNetworkAdapters([]NICConfig{{Bridge: "vmbr0", MACAddress: "repeatable"}, {Bridge: "vmbr0", MACAddress: "repeatable"}}, 100)
+	assert.Nil(t, errs)
+	assert.Equal(t, "00:18:59:00:0c:80", nics[0].MAC.String())
+	assert.Equal(t, "00:18:59:00:0c:81", nics[1].MAC.String())
+
+	_, errs = generateProxmoxNetworkAdapters([]NICConfig{{Bridge: "vmbr0", MACAddress: "not-a-mac"}}, 100)
+	assert.NotNil(t, errs)
+}
+
+func TestStartVMRepeatableMACGetsID(t *testing.T) {
+	var created proxmox.ConfigQemu
+	mock := &startVMMock{
+		getNextID: func() (proxmox.GuestID, error) { return 4242, nil },
+		create: func(config proxmox.ConfigQemu, state multistep.StateBag) (*proxmox.VmRef, error) {
+			created = config
+			return proxmox.NewVmRef(*config.ID), nil
+		},
+		startVm: func(*proxmox.VmRef) (string, error) { return "", nil },
+	}
+	state := new(multistep.BasicStateBag)
+	state.Put("ui", packersdk.TestUi(t))
+	state.Put("config", &Config{NICs: []NICConfig{{Bridge: "vmbr0", MACAddress: "repeatable"}}})
+	state.Put("proxmoxClient", mock)
+
+	s := stepStartVM{vmCreator: mock}
+	assert.Equal(t, multistep.ActionContinue, s.Run(context.Background(), state))
+	assert.Equal(t, proxmox.GuestID(4242), *created.ID)
+	assert.Equal(t, repeatableMAC(4242, 0).String(), created.Networks[0].MAC.String())
+}
+
+func TestGenerateRawPCIDevices(t *testing.T) {
+	devices := []pciDeviceConfig{
+		{Host: "0000:01:00.0", PCIe: true},
+		{Host: "0000:02:00.0", MDEV: "nvidia-63", ROMFile: "vbios.bin", XVGA: true},
+		{Mapping: "igpu", LegacyIGD: true, HideROMBAR: true},
+	}
+	assert.Equal(t, map[string]interface{}{
+		"hostpci1": "host=0000:02:00.0,mdev=nvidia-63,romfile=vbios.bin,pcie=0,rombar=1,x-vga=1,legacy-igd=0",
+		"hostpci2": "mapping=igpu,pcie=0,rombar=0,x-vga=0,legacy-igd=1",
+	}, generateRawPCIDevices(devices))
+
+	pci := generateProxmoxPCIDeviceMap(devices)
+	assert.Contains(t, pci, proxmox.QemuPciID(0))
+	assert.NotContains(t, pci, proxmox.QemuPciID(1), "raw devices are not also sent through proxmox-api-go")
+	assert.NotContains(t, pci, proxmox.QemuPciID(2))
+}
+
+func TestStartVMWritesRawPCIDevices(t *testing.T) {
+	var written map[string]interface{}
+	mock := &startVMMock{
+		create: func(config proxmox.ConfigQemu, state multistep.StateBag) (*proxmox.VmRef, error) {
+			return proxmox.NewVmRef(100), nil
+		},
+		startVm: func(*proxmox.VmRef) (string, error) { return "", nil },
+		setVmConfig: func(_ *proxmox.VmRef, params map[string]interface{}) (interface{}, error) {
+			written = params
+			return nil, nil
+		},
+	}
+	state := new(multistep.BasicStateBag)
+	state.Put("ui", packersdk.TestUi(t))
+	state.Put("config", &Config{PCIDevices: []pciDeviceConfig{{Host: "0000:02:00.0", MDEV: "nvidia-63"}}})
+	state.Put("proxmoxClient", mock)
+
+	s := stepStartVM{vmCreator: mock}
+	assert.Equal(t, multistep.ActionContinue, s.Run(context.Background(), state))
+	assert.Equal(t, "host=0000:02:00.0,mdev=nvidia-63,pcie=0,rombar=1,x-vga=0,legacy-igd=0", written["hostpci0"])
+}
+
+func TestGenerateProxmoxDisksInvalidISOFile(t *testing.T) {
+	isos := []ISOsConfig{{Type: "ide", Index: "2", ISOFile: "local:OPNsense-25.7-dvd-amd64.iso"}}
+	errs, _, _ := generateProxmoxDisks(nil, isos, nil)
+	assert.NotNil(t, errs, "a malformed iso_file is an error, not a panic")
+}
+
+func TestStartVMCPUOptions(t *testing.T) {
+	for _, tc := range []struct {
+		cpuType   string
+		wantModel proxmox.CpuType
+		wantRaw   interface{}
+	}{
+		{cpuType: "EPYC-Genoa", wantModel: "EPYC-Genoa"},
+		{cpuType: "EPYC-Genoa,flags=+nested-virt;+aes", wantModel: "EPYC-Genoa", wantRaw: "EPYC-Genoa,flags=+nested-virt;+aes"},
+		{cpuType: "host,hidden=1", wantModel: "host", wantRaw: "host,hidden=1"},
+	} {
+		t.Run(tc.cpuType, func(t *testing.T) {
+			var created proxmox.ConfigQemu
+			var written map[string]interface{}
+			mock := &startVMMock{
+				create: func(config proxmox.ConfigQemu, state multistep.StateBag) (*proxmox.VmRef, error) {
+					created = config
+					return proxmox.NewVmRef(100), nil
+				},
+				startVm: func(*proxmox.VmRef) (string, error) { return "", nil },
+				setVmConfig: func(_ *proxmox.VmRef, params map[string]interface{}) (interface{}, error) {
+					written = params
+					return nil, nil
+				},
+			}
+			state := new(multistep.BasicStateBag)
+			state.Put("ui", packersdk.TestUi(t))
+			state.Put("config", &Config{CPUType: tc.cpuType})
+			state.Put("proxmoxClient", mock)
+
+			s := stepStartVM{vmCreator: mock}
+			assert.Equal(t, multistep.ActionContinue, s.Run(context.Background(), state))
+			assert.Equal(t, tc.wantModel, *created.CPU.Type)
+			assert.Equal(t, tc.wantRaw, written["cpu"])
+		})
+	}
+}
+
+func TestGenerateProxmoxDisksIndex(t *testing.T) {
+	disk := func(index, size string) diskConfig {
+		return diskConfig{Type: "scsi", StoragePool: "local-lvm", Size: size, DiskFormat: "raw", Index: index}
+	}
+
+	// The clone source has scsi0; an indexed disk updates it, an unindexed one is added after it.
+	errs, _, storages := generateProxmoxDisks([]diskConfig{disk("", "5G"), disk("0", "40G")}, nil, []string{"scsi0"})
+	assert.Nil(t, errs)
+	assert.Equal(t, proxmox.QemuDiskSize(40*1048576), storages.Scsi.Disk_0.Disk.SizeInKibibytes)
+	assert.Equal(t, proxmox.QemuDiskSize(5*1048576), storages.Scsi.Disk_1.Disk.SizeInKibibytes)
+
+	// An unindexed disk does not take the slot an indexed disk names, whatever the order.
+	errs, _, storages = generateProxmoxDisks([]diskConfig{disk("", "5G"), disk("0", "40G")}, nil, nil)
+	assert.Nil(t, errs)
+	assert.Equal(t, proxmox.QemuDiskSize(40*1048576), storages.Scsi.Disk_0.Disk.SizeInKibibytes)
+
+	errs, _, _ = generateProxmoxDisks([]diskConfig{disk("1", "5G"), disk("1", "6G")}, nil, nil)
+	assert.ErrorContains(t, errs, "scsi1 is assigned twice")
+
+	errs, _, _ = generateProxmoxDisks([]diskConfig{disk("31", "5G")}, nil, nil)
+	assert.ErrorContains(t, errs, "out of range")
 }

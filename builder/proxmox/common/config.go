@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //go:generate packer-sdc struct-markdown
-//go:generate packer-sdc mapstructure-to-hcl2 -type Config,NICConfig,diskConfig,rng0Config,pciDeviceConfig,vgaConfig,ISOsConfig,efiConfig,tpmConfig
+//go:generate packer-sdc mapstructure-to-hcl2 -type Config,NICConfig,diskConfig,rng0Config,pciDeviceConfig,vgaConfig,ISOsConfig,efiConfig,tpmConfig,agentConfig
 
 package proxmox
 
@@ -115,6 +115,8 @@ type Config struct {
 	// The CPU type to emulate. See the Proxmox API
 	// documentation for the complete list of accepted values. For best
 	// performance, set this to `host`. Defaults to `kvm64`.
+	// Further options of the Proxmox `cpu` setting can follow after a comma, for example
+	// `EPYC-Genoa,flags=+nested-virt;+aes` or `host,hidden=1`; Proxmox validates them.
 	CPUType string `mapstructure:"cpu_type"`
 	// How many CPU sockets to give the virtual machine.
 	// Defaults to `1`
@@ -124,7 +126,8 @@ type Config struct {
 	Numa bool `mapstructure:"numa"`
 	// The operating system. Can be `wxp`, `w2k`, `w2k3`, `w2k8`,
 	// `wvista`, `win7`, `win8`, `win10`, `l24` (Linux 2.4), `l26` (Linux 2.6+),
-	// `solaris` or `other`. Defaults to `other`.
+	// `solaris` or `other`. When not set, an ISO build gets the Proxmox default `other` and a clone keeps the OS type
+	// of its source.
 	OS string `mapstructure:"os"`
 	// Set the machine bios. This can be set to ovmf or seabios. The default value is seabios.
 	BIOS string `mapstructure:"bios"`
@@ -158,10 +161,13 @@ type Config struct {
 	//   ]
 	//   ```
 	Serials []string `mapstructure:"serials"`
+	// Deprecated: use `enabled` in the `qemu_guest_agent` block instead.
 	// Enables QEMU Agent option for this VM. When enabled,
 	// then `qemu-guest-agent` must be installed on the guest. When disabled, then
 	// `ssh_host` should be used. Defaults to `true`.
 	Agent config.Trilean `mapstructure:"qemu_agent"`
+	// QEMU Guest Agent settings. See [QEMU Guest Agent](#qemu-guest-agent).
+	GuestAgent agentConfig `mapstructure:"qemu_guest_agent"`
 	// The SCSI controller model to emulate. Can be `lsi`,
 	// `lsi53c810`, `virtio-scsi-pci`, `virtio-scsi-single`, `megasas`, or `pvscsi`.
 	// Defaults to `lsi`.
@@ -346,6 +352,11 @@ type diskConfig struct {
 	// The type of disk. Can be `scsi`, `sata`, `virtio` or
 	// `ide`. Defaults to `scsi`.
 	Type string `mapstructure:"type"`
+	// The bus index of the disk, for example `0` for `scsi0`. When not set, the disk gets the next free index.
+	// On `proxmox-clone`, a disk with the index of a disk of the source VM updates that disk instead of adding
+	// one: a larger `disk_size` grows it, a smaller one is ignored. Keep `storage_pool` and `format` of the source disk, otherwise Proxmox
+	// moves the disk.
+	Index string `mapstructure:"index"`
 	// Required. Name of the Proxmox storage pool
 	// to store the virtual machine disk on. A `local-lvm` pool is allocated
 	// by the installer, for example.
@@ -449,6 +460,33 @@ type tpmConfig struct {
 	TPMStoragePool string `mapstructure:"tpm_storage_pool"`
 	// Version of TPM spec. Can be `v1.2` or `v2.0` Defaults to `v2.0`.
 	Version string `mapstructure:"tpm_version"`
+}
+
+// Set the QEMU Guest Agent options. Options that are not set keep the Proxmox default.
+//
+// HCL2 example:
+//
+// ```hcl
+//
+//	qemu_guest_agent {
+//	  enabled        = true
+//	  type           = "isa"
+//	  disable_freeze = true
+//	  fstrim         = true
+//	}
+//
+// ```
+type agentConfig struct {
+	// Enable the QEMU Guest Agent for this VM. When enabled, `qemu-guest-agent` must be installed on the guest.
+	// When disabled, `ssh_host` should be used. Defaults to `true`.
+	Enabled config.Trilean `mapstructure:"enabled"`
+	// The agent's interface, `virtio` or `isa`. `isa` lets NetBSD, OpenBSD and Solaris guests use the agent.
+	// Defaults to the Proxmox default, `virtio`.
+	Type string `mapstructure:"type"`
+	// Do not freeze the guest filesystems during backups. Defaults to `false`.
+	DisableFreeze bool `mapstructure:"disable_freeze"`
+	// Run fstrim after a disk is moved or the VM is migrated. Defaults to `false`.
+	FsTrim bool `mapstructure:"fstrim"`
 }
 
 // - `rng0` (object): Configure Random Number Generator via VirtIO.
@@ -615,9 +653,20 @@ func (c *Config) Prepare(upper interface{}, raws ...interface{}) ([]string, []st
 		warnings = append(warnings, "proxmox is deprecated, please use proxmox-iso instead")
 	}
 
-	// Default qemu_agent to true
-	if c.Agent != config.TriFalse {
-		c.Agent = config.TriTrue
+	if c.Agent != config.TriUnset {
+		warnings = append(warnings, "qemu_agent is deprecated, set enabled in a qemu_guest_agent block instead")
+		if c.GuestAgent.Enabled != config.TriUnset && c.GuestAgent.Enabled != c.Agent {
+			errs = packersdk.MultiErrorAppend(errs, errors.New("qemu_agent and qemu_guest_agent.enabled disagree, set only qemu_guest_agent.enabled"))
+		}
+		c.GuestAgent.Enabled = c.Agent
+	}
+	if c.GuestAgent.Enabled != config.TriFalse {
+		c.GuestAgent.Enabled = config.TriTrue
+	}
+	switch c.GuestAgent.Type {
+	case "", "virtio", "isa":
+	default:
+		errs = packersdk.MultiErrorAppend(errs, errors.New("qemu_guest_agent.type must be virtio or isa"))
 	}
 
 	packersdk.LogSecretFilter.Set(c.Password)
@@ -678,10 +727,6 @@ func (c *Config) Prepare(upper interface{}, raws ...interface{}) ([]string, []st
 		log.Printf("CPU type not set, using default 'kvm64'")
 		c.CPUType = "kvm64"
 	}
-	if c.OS == "" {
-		log.Printf("OS not set, using default 'other'")
-		c.OS = "other"
-	}
 	// validate iso devices
 	for idx := range c.ISOs {
 		// Check ISO config
@@ -689,10 +734,8 @@ func (c *Config) Prepare(upper interface{}, raws ...interface{}) ([]string, []st
 		// (possibly to a local file) to an ISO file that will be downloaded and
 		// then uploaded to Proxmox.
 		if c.ISOs[idx].ISOFile != "" {
-			// ISOFile should match <storage>:iso/<ISO filename> format
-			res := regexp.MustCompile(`^.+:iso\/.+$`)
-			if !res.MatchString(c.ISOs[idx].ISOFile) {
-				errs = packersdk.MultiErrorAppend(errs, fmt.Errorf("iso_path should match pattern \"<storage>:iso/<ISO filename>\". Provided value was \"%s\"", c.ISOs[idx].ISOFile))
+			if err := ValidateISOFile(c.ISOs[idx].ISOFile); err != nil {
+				errs = packersdk.MultiErrorAppend(errs, err)
 			}
 			c.ISOs[idx].ShouldUploadISO = false
 		} else {
@@ -796,6 +839,12 @@ func (c *Config) Prepare(upper interface{}, raws ...interface{}) ([]string, []st
 		default:
 			log.Printf("Disk %d type not set, using default 'scsi'", idx)
 			c.Disks[idx].Type = "scsi"
+		}
+		if disk.Index != "" {
+			maxIndex := map[string]int{"ide": 3, "sata": 5, "scsi": 30, "virtio": 15}[c.Disks[idx].Type]
+			if i, err := strconv.Atoi(disk.Index); err != nil || i < 0 || i > maxIndex {
+				errs = packersdk.MultiErrorAppend(errs, fmt.Errorf("disks[%d].index must be a number from 0 to %d for %s disks", idx, maxIndex, c.Disks[idx].Type))
+			}
 		}
 		if disk.DiskFormat == "" {
 			log.Printf("Disk %d format not set, using default 'raw'", idx)
@@ -987,4 +1036,14 @@ func (c *Config) Prepare(upper interface{}, raws ...interface{}) ([]string, []st
 		return nil, warnings, errs
 	}
 	return nil, warnings, nil
+}
+
+var isoFilePattern = regexp.MustCompile(`^.+:iso/.+$`)
+
+// ValidateISOFile checks that an iso_file has the <storage>:iso/<ISO filename> form the disk mapping relies on.
+func ValidateISOFile(isoFile string) error {
+	if !isoFilePattern.MatchString(isoFile) {
+		return fmt.Errorf("iso_file should match pattern \"<storage>:iso/<ISO filename>\". Provided value was \"%s\"", isoFile)
+	}
+	return nil
 }
