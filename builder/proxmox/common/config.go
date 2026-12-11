@@ -66,13 +66,13 @@ type Config struct {
 	// Password for the user.
 	// For API tokens please use `token`.
 	// Can also be set via the `PROXMOX_PASSWORD` environment variable.
-	// Either `password` or `token` must be specifed. If both are set,
+	// Either `password` or `token` must be specified. If both are set,
 	// `token` takes precedence.
 	Password string `mapstructure:"password"`
 	// Token for authenticating API calls.
 	// This allows the API client to work with API tokens instead of user passwords.
 	// Can also be set via the `PROXMOX_TOKEN` environment variable.
-	// Either `password` or `token` must be specifed. If both are set,
+	// Either `password` or `token` must be specified. If both are set,
 	// `token` takes precedence.
 	Token string `mapstructure:"token"`
 	// Which node in the Proxmox cluster to start the virtual
@@ -258,7 +258,7 @@ type ISOsConfig struct {
 	// Path to the ISO file to boot from, expressed as a
 	// proxmox datastore path, for example
 	// `local:iso/Fedora-Server-dvd-x86_64-29-1.2.iso`.
-	// Either `iso_file` OR `iso_url` must be specifed.
+	// Either `iso_file` OR `iso_url` must be specified.
 	ISOFile string `mapstructure:"iso_file"`
 	// Proxmox storage pool onto which to upload
 	// the ISO file.
@@ -517,7 +517,7 @@ type vgaConfig struct {
 // Allows passing through a host PCI device into the VM. For example, a graphics card
 // or a network adapter. Devices that are mapped into a guest VM are no longer available
 // on the host. A minimal configuration only requires either the `host` or the `mapping`
-// key to be specifed.
+// key to be specified.
 //
 // Note: VMs with passed-through devices cannot be migrated.
 //
