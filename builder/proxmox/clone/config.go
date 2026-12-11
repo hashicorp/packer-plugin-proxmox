@@ -22,11 +22,11 @@ type Config struct {
 	proxmoxcommon.Config `mapstructure:",squash"`
 
 	// The name of the VM Packer should clone and build from.
-	// Either `clone_vm` or `clone_vm_id` must be specifed.
+	// Either `clone_vm` or `clone_vm_id` must be specified.
 	CloneVM string `mapstructure:"clone_vm" required:"true"`
 	// The ID of the VM Packer should clone and build from.
 	// Proxmox VMIDs are limited to the range 100-999999999.
-	// Either `clone_vm` or `clone_vm_id` must be specifed.
+	// Either `clone_vm` or `clone_vm_id` must be specified.
 	CloneVMID int `mapstructure:"clone_vm_id" required:"true"`
 	// Whether to run a full or shallow clone from the base clone_vm. Defaults to `true`.
 	FullClone config.Trilean `mapstructure:"full_clone" required:"false"`
