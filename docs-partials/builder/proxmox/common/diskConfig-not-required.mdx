@@ -12,6 +12,10 @@
 - `disk_size` (string) - The size of the disk, including a unit suffix, such
   as `10G` to indicate 10 gigabytes.
 
+- `serial` (string) - Serial number reported to the guest. Use up to 20 ASCII letters,
+  digits, hyphens or underscores. If omitted or empty, Packer leaves
+  the serial number unset.
+
 - `cache_mode` (string) - How to cache operations to the disk. Can be
   `none`, `writethrough`, `writeback`, `unsafe` or `directsync`.
   Defaults to `none`.

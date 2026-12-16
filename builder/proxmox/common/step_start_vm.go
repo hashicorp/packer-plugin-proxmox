@@ -475,6 +475,7 @@ func generateProxmoxDisks(disks []diskConfig, isos []ISOsConfig, cloneSourceDisk
 			dev := proxmox.QemuIdeStorage{
 				Disk: &proxmox.QemuIdeDisk{
 					SizeInKibibytes: size,
+					Serial:          proxmox.QemuDiskSerial(disks[idx].Serial),
 					Storage:         disks[idx].StoragePool,
 					AsyncIO:         proxmox.QemuDiskAsyncIO(disks[idx].AsyncIO),
 					Cache:           proxmox.QemuDiskCache(disks[idx].CacheMode),
@@ -515,6 +516,7 @@ func generateProxmoxDisks(disks []diskConfig, isos []ISOsConfig, cloneSourceDisk
 			dev := proxmox.QemuScsiStorage{
 				Disk: &proxmox.QemuScsiDisk{
 					SizeInKibibytes: size,
+					Serial:          proxmox.QemuDiskSerial(disks[idx].Serial),
 					Storage:         disks[idx].StoragePool,
 					AsyncIO:         proxmox.QemuDiskAsyncIO(disks[idx].AsyncIO),
 					Cache:           proxmox.QemuDiskCache(disks[idx].CacheMode),
@@ -550,6 +552,7 @@ func generateProxmoxDisks(disks []diskConfig, isos []ISOsConfig, cloneSourceDisk
 			dev := proxmox.QemuSataStorage{
 				Disk: &proxmox.QemuSataDisk{
 					SizeInKibibytes: size,
+					Serial:          proxmox.QemuDiskSerial(disks[idx].Serial),
 					Storage:         disks[idx].StoragePool,
 					AsyncIO:         proxmox.QemuDiskAsyncIO(disks[idx].AsyncIO),
 					Cache:           proxmox.QemuDiskCache(disks[idx].CacheMode),
@@ -584,6 +587,7 @@ func generateProxmoxDisks(disks []diskConfig, isos []ISOsConfig, cloneSourceDisk
 			dev := proxmox.QemuVirtIOStorage{
 				Disk: &proxmox.QemuVirtIODisk{
 					SizeInKibibytes: size,
+					Serial:          proxmox.QemuDiskSerial(disks[idx].Serial),
 					Storage:         disks[idx].StoragePool,
 					AsyncIO:         proxmox.QemuDiskAsyncIO(disks[idx].AsyncIO),
 					Cache:           proxmox.QemuDiskCache(disks[idx].CacheMode),

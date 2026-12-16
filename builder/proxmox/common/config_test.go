@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	packersdk "github.com/hashicorp/packer-plugin-sdk/packer"
+	"github.com/stretchr/testify/require"
 )
 
 func mandatoryConfig(t *testing.T) map[string]interface{} {
@@ -481,6 +482,43 @@ func TestTpm(t *testing.T) {
 			if err == nil && tt.expectFailure {
 				t.Errorf("expected failure, but prepare succeeded")
 			}
+		})
+	}
+}
+
+func TestDiskSerial(t *testing.T) {
+	tests := []struct {
+		name    string
+		serial  string
+		wantErr bool
+	}{
+		{"empty", "", false},
+		{"mixed case and punctuation", "Disk_01-a", false},
+		{"20 bytes", strings.Repeat("x", 20), false},
+		{"21 bytes", strings.Repeat("x", 21), true},
+		{"space", "disk one", true},
+		{"comma", "disk,one", true},
+		{"equals sign", "disk=one", true},
+		{"URL escape", "disk%20one", true},
+		{"non-ASCII", "disqué", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := mandatoryConfig(t)
+			cfg["disks"] = []map[string]interface{}{
+				{"storage_pool": "local-lvm"},
+				{"storage_pool": "local-lvm", "serial": tt.serial},
+			}
+			var c Config
+			_, _, err := c.Prepare(&c, cfg)
+			if tt.wantErr {
+				require.ErrorContains(t, err, "disks[1].serial")
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, c.Disks, 2)
+			require.Empty(t, c.Disks[0].Serial)
+			require.Equal(t, tt.serial, c.Disks[1].Serial)
 		})
 	}
 }

@@ -571,16 +571,29 @@ Example:
 
 Disks attached to the virtual machine.
 
-Example:
+**HCL2**
+
+```hcl
+
+	disks {
+	  type         = "scsi"
+	  disk_size    = "32G"
+	  storage_pool = "local-lvm"
+	  serial       = "EXAMPLE2604"
+	}
+
+```
+
+**JSON**
 
 ```json
 [
 
 	{
 	  "type": "scsi",
-	  "disk_size": "5G",
+	  "disk_size": "32G",
 	  "storage_pool": "local-lvm",
-	  "storage_pool_type": "lvm"
+	  "serial": "EXAMPLE2604"
 	}
 
 ]
@@ -604,6 +617,10 @@ Example:
 
 - `disk_size` (string) - The size of the disk, including a unit suffix, such
   as `10G` to indicate 10 gigabytes.
+
+- `serial` (string) - Serial number reported to the guest. Use up to 20 ASCII letters,
+  digits, hyphens or underscores. If omitted or empty, Packer leaves
+  the serial number unset.
 
 - `cache_mode` (string) - How to cache operations to the disk. Can be
   `none`, `writethrough`, `writeback`, `unsafe` or `directsync`.
