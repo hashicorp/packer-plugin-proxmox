@@ -7,9 +7,9 @@ machine template, runs any provisioning necessary on the image after launching i
 then creates a virtual machine template. This template can then be used as to
 create new virtual machines within Proxmox.
 
-Disks specified in a `proxmox-clone` builder configuration will replace disks
-that are already present on the cloned VM template. If you want to reuse the disks
-of the cloned VM, don't specify disks in your configuration.
+The `proxmox-clone` builder skips disk slots occupied by the source VM when
+assigning new `disks` blocks. The `serial` setting applies only to the new disk
+and does not change the serial number of an inherited disk.
 
 The builder does _not_ manage templates. Once it creates a template, it is up
 to you to use it or delete it.
@@ -409,16 +409,29 @@ Example:
 
 Disks attached to the virtual machine.
 
-Example:
+**HCL2**
+
+```hcl
+
+	disks {
+	  type         = "scsi"
+	  disk_size    = "32G"
+	  storage_pool = "local-lvm"
+	  serial       = "EXAMPLE2604"
+	}
+
+```
+
+**JSON**
 
 ```json
 [
 
 	{
 	  "type": "scsi",
-	  "disk_size": "5G",
+	  "disk_size": "32G",
 	  "storage_pool": "local-lvm",
-	  "storage_pool_type": "lvm"
+	  "serial": "EXAMPLE2604"
 	}
 
 ]
@@ -442,6 +455,10 @@ Example:
 
 - `disk_size` (string) - The size of the disk, including a unit suffix, such
   as `10G` to indicate 10 gigabytes.
+
+- `serial` (string) - Serial number reported to the guest. Use up to 20 ASCII letters,
+  digits, hyphens or underscores. If omitted or empty, Packer leaves
+  the serial number unset.
 
 - `cache_mode` (string) - How to cache operations to the disk. Can be
   `none`, `writethrough`, `writeback`, `unsafe` or `directsync`.

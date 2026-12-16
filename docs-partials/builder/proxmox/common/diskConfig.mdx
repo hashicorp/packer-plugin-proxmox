@@ -2,16 +2,29 @@
 
 Disks attached to the virtual machine.
 
-Example:
+**HCL2**
+
+```hcl
+
+	disks {
+	  type         = "scsi"
+	  disk_size    = "32G"
+	  storage_pool = "local-lvm"
+	  serial       = "EXAMPLE2604"
+	}
+
+```
+
+**JSON**
 
 ```json
 [
 
 	{
 	  "type": "scsi",
-	  "disk_size": "5G",
+	  "disk_size": "32G",
 	  "storage_pool": "local-lvm",
-	  "storage_pool_type": "lvm"
+	  "serial": "EXAMPLE2604"
 	}
 
 ]

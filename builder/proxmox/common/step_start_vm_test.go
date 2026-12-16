@@ -515,6 +515,29 @@ func TestStartVM_AssertInitialQuemuConfig(t *testing.T) {
 				assert.Equal(t, "true", config.QemuPCIDevices[0]["rombar"])
 			},
 		},
+		{
+			name: "Disk serials follow new disks past occupied clone slots",
+			config: &Config{
+				CloneSourceDisks: []string{"scsi0"},
+				Disks: []diskConfig{
+					{Type: "scsi", StoragePool: "local-lvm", Size: "32G", Serial: "EXAMPLE2604"},
+					{Type: "scsi", StoragePool: "local-lvm", Size: "32G", Serial: "DATA-02"},
+					{Type: "scsi", StoragePool: "local-lvm", Size: "32G"},
+					{Type: "ide", StoragePool: "local-lvm", Size: "8G", Serial: "IDE_01"},
+					{Type: "sata", StoragePool: "local-lvm", Size: "8G", Serial: "SATA-01"},
+					{Type: "virtio", StoragePool: "local-lvm", Size: "8G", Serial: "VirtIO01"},
+				},
+			},
+			assertQemuConfig: func(t *testing.T, config proxmox.ConfigQemu) {
+				assert.Nil(t, config.Disks.Scsi.Disk_0)
+				assert.Equal(t, proxmox.QemuDiskSerial("EXAMPLE2604"), config.Disks.Scsi.Disk_1.Disk.Serial)
+				assert.Equal(t, proxmox.QemuDiskSerial("DATA-02"), config.Disks.Scsi.Disk_2.Disk.Serial)
+				assert.Empty(t, config.Disks.Scsi.Disk_3.Disk.Serial)
+				assert.Equal(t, proxmox.QemuDiskSerial("IDE_01"), config.Disks.Ide.Disk_0.Disk.Serial)
+				assert.Equal(t, proxmox.QemuDiskSerial("SATA-01"), config.Disks.Sata.Disk_0.Disk.Serial)
+				assert.Equal(t, proxmox.QemuDiskSerial("VirtIO01"), config.Disks.VirtIO.Disk_0.Disk.Serial)
+			},
+		},
 	}
 
 	for _, tc := range testCases {

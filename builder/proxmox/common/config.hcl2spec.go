@@ -347,6 +347,7 @@ type FlatdiskConfig struct {
 	StoragePool       *string `mapstructure:"storage_pool" cty:"storage_pool" hcl:"storage_pool"`
 	StoragePoolType   *string `mapstructure:"storage_pool_type" cty:"storage_pool_type" hcl:"storage_pool_type"`
 	Size              *string `mapstructure:"disk_size" cty:"disk_size" hcl:"disk_size"`
+	Serial            *string `mapstructure:"serial" cty:"serial" hcl:"serial"`
 	CacheMode         *string `mapstructure:"cache_mode" cty:"cache_mode" hcl:"cache_mode"`
 	DiskFormat        *string `mapstructure:"format" cty:"format" hcl:"format"`
 	IOThread          *bool   `mapstructure:"io_thread" cty:"io_thread" hcl:"io_thread"`
@@ -373,6 +374,7 @@ func (*FlatdiskConfig) HCL2Spec() map[string]hcldec.Spec {
 		"storage_pool":        &hcldec.AttrSpec{Name: "storage_pool", Type: cty.String, Required: false},
 		"storage_pool_type":   &hcldec.AttrSpec{Name: "storage_pool_type", Type: cty.String, Required: false},
 		"disk_size":           &hcldec.AttrSpec{Name: "disk_size", Type: cty.String, Required: false},
+		"serial":              &hcldec.AttrSpec{Name: "serial", Type: cty.String, Required: false},
 		"cache_mode":          &hcldec.AttrSpec{Name: "cache_mode", Type: cty.String, Required: false},
 		"format":              &hcldec.AttrSpec{Name: "format", Type: cty.String, Required: false},
 		"io_thread":           &hcldec.AttrSpec{Name: "io_thread", Type: cty.Bool, Required: false},

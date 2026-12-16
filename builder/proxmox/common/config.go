@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Telmate/proxmox-api-go/proxmox"
 	"github.com/hashicorp/packer-plugin-sdk/bootcommand"
 	"github.com/hashicorp/packer-plugin-sdk/common"
 	"github.com/hashicorp/packer-plugin-sdk/communicator"
@@ -330,16 +331,29 @@ type NICConfig struct {
 
 // Disks attached to the virtual machine.
 //
-// Example:
+// **HCL2**
+//
+// ```hcl
+//
+//	disks {
+//	  type         = "scsi"
+//	  disk_size    = "32G"
+//	  storage_pool = "local-lvm"
+//	  serial       = "EXAMPLE2604"
+//	}
+//
+// ```
+//
+// **JSON**
 //
 // ```json
 // [
 //
 //	{
 //	  "type": "scsi",
-//	  "disk_size": "5G",
+//	  "disk_size": "32G",
 //	  "storage_pool": "local-lvm",
-//	  "storage_pool_type": "lvm"
+//	  "serial": "EXAMPLE2604"
 //	}
 //
 // ]
@@ -357,6 +371,10 @@ type diskConfig struct {
 	// The size of the disk, including a unit suffix, such
 	// as `10G` to indicate 10 gigabytes.
 	Size string `mapstructure:"disk_size"`
+	// Serial number reported to the guest. Use up to 20 ASCII letters,
+	// digits, hyphens or underscores. If omitted or empty, Packer leaves
+	// the serial number unset.
+	Serial string `mapstructure:"serial"`
 	// How to cache operations to the disk. Can be
 	// `none`, `writethrough`, `writeback`, `unsafe` or `directsync`.
 	// Defaults to `none`.
@@ -807,6 +825,14 @@ func (c *Config) Prepare(upper interface{}, raws ...interface{}) ([]string, []st
 		if disk.CacheMode == "" {
 			log.Printf("Disk %d cache mode not set, using default 'none'", idx)
 			c.Disks[idx].CacheMode = "none"
+		}
+		if disk.Serial != "" {
+			// Telmate checks the URL-encoded limit of 60 characters. Proxmox allows 20 raw bytes.
+			if len(disk.Serial) > 20 {
+				errs = packersdk.MultiErrorAppend(errs, fmt.Errorf("disks[%d].serial must be at most 20 bytes", idx))
+			} else if err := proxmox.QemuDiskSerial(disk.Serial).Validate(); err != nil {
+				errs = packersdk.MultiErrorAppend(errs, fmt.Errorf("disks[%d].serial: %w", idx, err))
+			}
 		}
 		if disk.IOThread {
 			// io thread is only supported by virtio-scsi-single controller
