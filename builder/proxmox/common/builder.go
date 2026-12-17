@@ -35,6 +35,22 @@ type Builder struct {
 	vmCreator     ProxmoxVMCreator
 }
 
+// The SDK debug pause logs Ask errors and then returns to the runner.
+// Cancel synchronously before the next step can run, even when the build
+// cancellation RPC has not yet arrived.
+type debugUI struct {
+	packersdk.Ui
+	cancel context.CancelFunc
+}
+
+func (u debugUI) Ask(query string) (string, error) {
+	answer, err := u.Ui.Ask(query)
+	if err != nil {
+		u.cancel()
+	}
+	return answer, err
+}
+
 func (b *Builder) Run(ctx context.Context, ui packersdk.Ui, hook packersdk.Hook, state multistep.StateBag) (packersdk.Artifact, error) {
 	var err error
 	b.proxmoxClient, err = newProxmoxClient(b.config)
@@ -52,9 +68,8 @@ func (b *Builder) Run(ctx context.Context, ui packersdk.Ui, hook packersdk.Hook,
 
 	// Build the steps
 	coreSteps := []multistep.Step{
-		&stepStartVM{
-			vmCreator: b.vmCreator,
-		},
+		&stepCreateVM{vmCreator: b.vmCreator},
+		&stepStartVM{},
 		commonsteps.HTTPServerFromHTTPConfig(&b.config.HTTPConfig),
 		&stepTypeBootCommand{
 			BootConfig: b.config.BootConfig,
@@ -107,6 +122,12 @@ func (b *Builder) Run(ctx context.Context, ui packersdk.Ui, hook packersdk.Hook,
 	steps := append(preSteps, coreSteps...)
 	steps = append(steps, b.postSteps...)
 	// Run the steps
+	if b.config.PackerDebug {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		ui = debugUI{Ui: ui, cancel: cancel}
+	}
 	b.runner = commonsteps.NewRunner(steps, b.config.PackerConfig, ui)
 	b.runner.Run(ctx, state)
 	// If there was an error, return that

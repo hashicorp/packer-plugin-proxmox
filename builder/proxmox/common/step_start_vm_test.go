@@ -11,6 +11,7 @@ import (
 	"github.com/Telmate/proxmox-api-go/proxmox"
 	"github.com/hashicorp/packer-plugin-sdk/common"
 	"github.com/hashicorp/packer-plugin-sdk/multistep"
+	"github.com/hashicorp/packer-plugin-sdk/multistep/commonsteps"
 	packersdk "github.com/hashicorp/packer-plugin-sdk/packer"
 	"github.com/stretchr/testify/assert"
 )
@@ -29,7 +30,7 @@ func (m startedVMCleanerMock) DeleteVm(*proxmox.VmRef) (string, error) {
 
 var _ startedVMCleaner = &startedVMCleanerMock{}
 
-func TestCleanupStartVM(t *testing.T) {
+func TestCleanupCreateVM(t *testing.T) {
 	cs := []struct {
 		name               string
 		setVmRef           bool
@@ -100,7 +101,7 @@ func TestCleanupStartVM(t *testing.T) {
 				state.Put("success", "true")
 			}
 
-			step := stepStartVM{}
+			step := stepCreateVM{}
 			step.Cleanup(state)
 
 			if c.expectCallStopVM && !stopWasCalled {
@@ -157,7 +158,7 @@ func (m *startVMMock) DeleteVm(vmr *proxmox.VmRef) (exitStatus string, err error
 	return m.deleteVm(vmr)
 }
 
-func TestStartVM(t *testing.T) {
+func TestCreateVM(t *testing.T) {
 	// TODO: proxmox-api-go does a lot of manipulation on the input and does not
 	// give any way to access the actual data it sends to the Proxmox server,
 	// which means writing good tests here is quite hard. This test is mainly a
@@ -211,7 +212,7 @@ func TestStartVM(t *testing.T) {
 			state.Put("ui", packersdk.TestUi(t))
 			state.Put("config", c.config)
 			state.Put("proxmoxClient", mock)
-			s := stepStartVM{vmCreator: mock}
+			s := stepCreateVM{vmCreator: mock}
 
 			action := s.Run(context.TODO(), state)
 			if action != c.expectedAction {
@@ -221,7 +222,7 @@ func TestStartVM(t *testing.T) {
 	}
 }
 
-func TestStartVMRetryOnDuplicateID(t *testing.T) {
+func TestCreateVMRetryOnDuplicateID(t *testing.T) {
 	newDuplicateError := func(id int) error {
 		return fmt.Errorf("unable to create VM %d - VM %d already exists on node 'test'", id, id)
 	}
@@ -298,7 +299,7 @@ func TestStartVMRetryOnDuplicateID(t *testing.T) {
 			state.Put("ui", packersdk.TestUi(t))
 			state.Put("config", c.config)
 			state.Put("proxmoxClient", mock)
-			s := stepStartVM{vmCreator: mock}
+			s := stepCreateVM{vmCreator: mock}
 
 			action := s.Run(context.TODO(), state)
 			if action != c.expectedAction {
@@ -311,7 +312,7 @@ func TestStartVMRetryOnDuplicateID(t *testing.T) {
 	}
 }
 
-func TestStartVMWithForce(t *testing.T) {
+func TestCreateVMWithForce(t *testing.T) {
 	cs := []struct {
 		name                 string
 		config               *Config
@@ -480,7 +481,7 @@ func TestStartVMWithForce(t *testing.T) {
 			state.Put("ui", packersdk.TestUi(t))
 			state.Put("config", c.config)
 			state.Put("proxmoxClient", mock)
-			s := stepStartVM{vmCreator: mock}
+			s := stepCreateVM{vmCreator: mock}
 
 			action := s.Run(context.TODO(), state)
 			if action != c.expectedAction {
@@ -496,7 +497,7 @@ func TestStartVMWithForce(t *testing.T) {
 	}
 }
 
-func TestStartVM_AssertInitialQuemuConfig(t *testing.T) {
+func TestCreateVM_AssertInitialQuemuConfig(t *testing.T) {
 	testCases := []struct {
 		name             string
 		config           *Config
@@ -538,16 +539,16 @@ func TestStartVM_AssertInitialQuemuConfig(t *testing.T) {
 			state.Put("ui", packersdk.TestUi(t))
 			state.Put("config", tc.config)
 			state.Put("proxmoxClient", mock)
-			s := stepStartVM{vmCreator: mock}
+			s := stepCreateVM{vmCreator: mock}
 
 			action := s.Run(context.TODO(), state)
 			if action != multistep.ActionContinue {
 				t.Errorf("Expected action continue, got %s", action)
 			}
-			if !startVMWasCalled {
-				t.Error("Expect a call of startVm")
-			}
+			assert.False(t, startVMWasCalled, "creating a VM must not start it")
 			tc.assertQemuConfig(t, qemuConfig)
+			assert.Equal(t, multistep.ActionContinue, (&stepStartVM{}).Run(context.Background(), state))
+			assert.True(t, startVMWasCalled)
 		})
 	}
 }
@@ -1454,6 +1455,100 @@ func TestGenerateProxmoxDisks(t *testing.T) {
 			if !tt.expectedToFail {
 				assert.Equal(t, devs, tt.expectOutput)
 			}
+		})
+	}
+}
+
+func TestFirstBootBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		cancel bool
+		want   []string
+	}{
+		{"continue", false, []string{"create", "inspect", "start", "stop", "delete"}},
+		{"cancel", true, []string{"create", "inspect", "stop", "delete"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var calls []string
+			mock := &startVMMock{
+				create: func(*proxmox.VmRef, proxmox.ConfigQemu, multistep.StateBag) error {
+					calls = append(calls, "create")
+					return nil
+				},
+				startVm: func(ref *proxmox.VmRef) (string, error) {
+					assert.Equal(t, 101, ref.VmId())
+					calls = append(calls, "start")
+					return "", nil
+				},
+				stopVm: func(*proxmox.VmRef) (string, error) {
+					calls = append(calls, "stop")
+					return "", nil
+				},
+				deleteVm: func(*proxmox.VmRef) (string, error) {
+					calls = append(calls, "delete")
+					return "", nil
+				},
+			}
+			state := new(multistep.BasicStateBag)
+			state.Put("ui", packersdk.TestUi(t))
+			state.Put("config", &Config{VMID: 101})
+			state.Put("proxmoxClient", mock)
+			// Omit stepSuccess to exercise cleanup on both sides of the pause.
+			runner := multistep.DebugRunner{
+				Steps: []multistep.Step{&stepCreateVM{vmCreator: mock}, &stepStartVM{}},
+				PauseFn: func(loc multistep.DebugLocation, name string, bag multistep.StateBag) {
+					if loc == multistep.DebugLocationAfterRun && name == "stepCreateVM" {
+						calls = append(calls, "inspect")
+						assert.Equal(t, 101, bag.Get("instance_id"))
+						if tc.cancel {
+							cancel()
+						}
+					}
+				},
+			}
+			runner.Run(ctx, state)
+			assert.Equal(t, tc.want, calls)
+		})
+	}
+}
+
+type promptUI struct {
+	packersdk.Ui
+	err error
+}
+
+func (u promptUI) Ask(string) (string, error) { return "", u.err }
+
+func TestDebugPauseBeforeBoot(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		err       error
+		wantStart bool
+	}{
+		{"enter", nil, true},
+		{"interrupt", packersdk.ErrInterrupted, false},
+		{"unavailable", fmt.Errorf("no available tty"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			ui := debugUI{Ui: promptUI{Ui: packersdk.TestUi(t), err: tc.err}, cancel: cancel}
+			started := false
+			mock := &startVMMock{
+				create:   func(*proxmox.VmRef, proxmox.ConfigQemu, multistep.StateBag) error { return nil },
+				startVm:  func(*proxmox.VmRef) (string, error) { started = true; return "", nil },
+				stopVm:   func(*proxmox.VmRef) (string, error) { return "", nil },
+				deleteVm: func(*proxmox.VmRef) (string, error) { return "", nil },
+			}
+			state := new(multistep.BasicStateBag)
+			state.Put("ui", ui)
+			state.Put("config", &Config{VMID: 101})
+			state.Put("proxmoxClient", mock)
+			runner := commonsteps.NewRunner([]multistep.Step{&stepCreateVM{vmCreator: mock}, &stepStartVM{}}, common.PackerConfig{PackerDebug: true}, ui)
+			runner.Run(ctx, state)
+			assert.Equal(t, tc.wantStart, started)
 		})
 	}
 }
