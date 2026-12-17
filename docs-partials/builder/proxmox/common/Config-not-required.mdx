@@ -18,8 +18,9 @@
 
 - `pool` (string) - Name of resource pool to create virtual machine in.
 
-- `task_timeout` (duration string | ex: "1h5m2s") - `task_timeout` (duration string | ex: "10m") - The timeout for
-   Promox API operations, e.g. clones. Defaults to 1 minute.
+- `task_timeout` (duration string | ex: "1h5m2s") - Timeout for Proxmox tasks such as cloning. Use at least one second
+  (for example, `"10m"`). The API client uses whole seconds and truncates
+  fractions. Omitting this option or setting it to zero selects one minute.
 
 - `vm_name` (string) - Name of the virtual machine during creation. If not
   given, a random uuid will be used.

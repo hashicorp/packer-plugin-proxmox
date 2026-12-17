@@ -8,8 +8,10 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	packersdk "github.com/hashicorp/packer-plugin-sdk/packer"
+	"github.com/stretchr/testify/require"
 )
 
 func mandatoryConfig(t *testing.T) map[string]interface{} {
@@ -709,6 +711,37 @@ func TestPCIDeviceMapping(t *testing.T) {
 			case tc.expectedError != nil && !strings.Contains(err.Error(), tc.expectedError.Error()):
 				t.Errorf("expected config preparation errors to match - want %q, got %q", tc.expectedError, err)
 			}
+		})
+	}
+}
+
+func TestTaskTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  time.Duration
+	}{
+		{"", time.Minute},
+		{"0s", time.Minute},
+		{"-1s", 0},
+		{"500ms", 0},
+		{"999999999ns", 0},
+		{"1s", time.Second},
+		{"1500ms", 1500 * time.Millisecond},
+		{"5m", 5 * time.Minute},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			cfg := mandatoryConfig(t)
+			if tc.value != "" {
+				cfg["task_timeout"] = tc.value
+			}
+			var c Config
+			_, _, err := c.Prepare(&c, cfg)
+			if tc.want == 0 {
+				require.ErrorContains(t, err, "task_timeout")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.want, c.TaskTimeout)
 		})
 	}
 }

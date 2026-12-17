@@ -80,8 +80,9 @@ type Config struct {
 	Node string `mapstructure:"node" required:"true"`
 	// Name of resource pool to create virtual machine in.
 	Pool string `mapstructure:"pool"`
-	// `task_timeout` (duration string | ex: "10m") - The timeout for
-	//  Promox API operations, e.g. clones. Defaults to 1 minute.
+	// Timeout for Proxmox tasks such as cloning. Use at least one second
+	// (for example, `"10m"`). The API client uses whole seconds and truncates
+	// fractions. Omitting this option or setting it to zero selects one minute.
 	TaskTimeout time.Duration `mapstructure:"task_timeout"`
 
 	// Name of the virtual machine during creation. If not
@@ -636,6 +637,9 @@ func (c *Config) Prepare(upper interface{}, raws ...interface{}) ([]string, []st
 	}
 	if c.TaskTimeout == 0 {
 		c.TaskTimeout = 60 * time.Second
+	} else if c.TaskTimeout < time.Second {
+		// A nonpositive client timeout submits the task but never polls it.
+		errs = packersdk.MultiErrorAppend(errs, errors.New("task_timeout must be at least 1s or zero for the default"))
 	}
 	if c.BootKeyInterval == 0 && os.Getenv(bootcommand.PackerKeyEnv) != "" {
 		var err error
