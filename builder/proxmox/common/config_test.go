@@ -712,3 +712,20 @@ func TestPCIDeviceMapping(t *testing.T) {
 		})
 	}
 }
+
+func TestStopAfterBuild(t *testing.T) {
+	cfg := mandatoryConfig(t)
+	cfg["stop_after_build"] = true
+	var c Config
+	_, _, err := c.Prepare(&c, cfg)
+	if err == nil || !strings.Contains(err.Error(), "stop_after_build requires skip_convert_to_template") {
+		t.Fatalf("expected a validation error for a template, got %v", err)
+	}
+
+	cfg["skip_convert_to_template"] = true
+	c = Config{}
+	_, _, err = c.Prepare(&c, cfg)
+	if err != nil || !c.StopAfterBuild {
+		t.Fatalf("expected a stopped VM, got stop_after_build=%t, err=%v", c.StopAfterBuild, err)
+	}
+}

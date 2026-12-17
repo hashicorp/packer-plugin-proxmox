@@ -178,9 +178,14 @@ type Config struct {
 	// Description of the template, visible in
 	// the Proxmox interface.
 	TemplateDescription string `mapstructure:"template_description"`
-	// Skip converting the VM to a template on completion of build.
-	// Defaults to `false`
+	// Keep the build result as a VM instead of converting it to a template.
+	// By default Packer restarts the VM after applying the final configuration.
+	// Defaults to `false`.
 	SkipConvertToTemplate bool `mapstructure:"skip_convert_to_template"`
+	// Leave the VM powered off after applying the final configuration.
+	// Requires `skip_convert_to_template = true`. Defaults to `false`.
+	// This does not change the VM's `onboot` setting.
+	StopAfterBuild bool `mapstructure:"stop_after_build"`
 
 	// If true, add an empty Cloud-Init CDROM drive after the virtual
 	// machine has been converted to a template. Defaults to `false`.
@@ -653,6 +658,9 @@ func (c *Config) Prepare(upper interface{}, raws ...interface{}) ([]string, []st
 	// https://pve-devel.pve.proxmox.narkive.com/Pa6mH1OP/avoiding-vmid-reuse#post8
 	if c.VMID != 0 && (c.VMID < 100 || c.VMID > 999999999) {
 		errs = packersdk.MultiErrorAppend(errs, errors.New("vm_id must be in range 100-999999999"))
+	}
+	if c.StopAfterBuild && !c.SkipConvertToTemplate {
+		errs = packersdk.MultiErrorAppend(errs, errors.New("stop_after_build requires skip_convert_to_template to be true"))
 	}
 	if c.VMName == "" {
 		// Default to packer-[time-ordered-uuid]

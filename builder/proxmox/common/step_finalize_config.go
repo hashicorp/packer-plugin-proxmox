@@ -187,8 +187,8 @@ func (s *stepFinalizeConfig) Run(ctx context.Context, state multistep.StateBag) 
 		}
 	}
 
-	// When build artifact is to be a VM, return a running VM
-	if c.SkipConvertToTemplate {
+	// Preserve the default of returning a running VM unless a stopped VM was requested.
+	if c.SkipConvertToTemplate && !c.StopAfterBuild {
 		ui.Say("Resuming VM")
 		_, err := client.StartVm(vmRef)
 		if err != nil {
