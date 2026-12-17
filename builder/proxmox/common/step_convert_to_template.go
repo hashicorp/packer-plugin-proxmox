@@ -37,6 +37,10 @@ func (s *stepConvertToTemplate) Run(ctx context.Context, state multistep.StateBa
 		state.Put("artifact_type", "VM")
 	} else {
 		ui.Say("Stopping VM")
+		if err := ctx.Err(); err != nil {
+			state.Put("error", err)
+			return multistep.ActionHalt
+		}
 		_, err := client.ShutdownVm(vmRef)
 		if err != nil {
 			err := fmt.Errorf("Error converting VM to template, could not stop: %s", err)

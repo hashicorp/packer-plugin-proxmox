@@ -154,3 +154,21 @@ func TestCancelAfterShutdown(t *testing.T) {
 		t.Fatalf("expected cancellation, got %v", state.Get("error"))
 	}
 }
+
+func TestCancelBeforeTemplateShutdown(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	state := new(multistep.BasicStateBag)
+	state.Put("ui", packersdk.TestUi(t))
+	state.Put("config", &Config{})
+	state.Put("vmRef", proxmox.NewVmRef(100))
+	state.Put("proxmoxClient", converterMock{
+		shutdownVm: func(*proxmox.VmRef) (string, error) {
+			t.Fatal("shut down a VM after cancellation")
+			return "", nil
+		},
+	})
+	if (&stepConvertToTemplate{}).Run(ctx, state) != multistep.ActionHalt || state.Get("error") != context.Canceled {
+		t.Fatalf("expected cancellation, got %v", state.Get("error"))
+	}
+}
