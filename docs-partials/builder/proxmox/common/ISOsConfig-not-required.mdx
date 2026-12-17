@@ -9,7 +9,10 @@
 
 - `type` (string) - Bus type that the ISO will be mounted on. Can be `ide`, `sata` or `scsi`. Defaults to `ide`.
 
-- `index` (string) - Optional: Used in combination with `type` to statically assign an ISO to a bus index.
+- `index` (string) - Optional bus index. Set `type` and `index` together to assign a fixed
+  CD-ROM slot. Use 0 to 3 for `ide`,
+  0 to 5 for `sata`, or 0 to 30 for `scsi`. Each fixed bus and index
+  pair must be unique across the boot ISO and additional ISOs.
 
 - `iso_file` (string) - Path to the ISO file to boot from, expressed as a
   proxmox datastore path, for example

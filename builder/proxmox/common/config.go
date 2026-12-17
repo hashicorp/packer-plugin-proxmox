@@ -253,7 +253,10 @@ type ISOsConfig struct {
 	Device string `mapstructure:"device"`
 	// Bus type that the ISO will be mounted on. Can be `ide`, `sata` or `scsi`. Defaults to `ide`.
 	Type string `mapstructure:"type"`
-	// Optional: Used in combination with `type` to statically assign an ISO to a bus index.
+	// Optional bus index. Set `type` and `index` together to assign a fixed
+	// CD-ROM slot. Use 0 to 3 for `ide`,
+	// 0 to 5 for `sata`, or 0 to 30 for `scsi`. Each fixed bus and index
+	// pair must be unique across the boot ISO and additional ISOs.
 	Index string `mapstructure:"index"`
 	// Path to the ISO file to boot from, expressed as a
 	// proxmox datastore path, for example
@@ -276,6 +279,29 @@ type ISOsConfig struct {
 	DownloadPathKey      string `mapstructure-to-hcl2:",skip"`
 	AssignedDeviceIndex  string `mapstructure-to-hcl2:",skip"`
 	commonsteps.CDConfig `mapstructure:",squash"`
+}
+
+// ValidateIndex checks a fixed CD-ROM slot against the additional ISOs
+// already processed by Prepare. An empty index requests dynamic assignment.
+func (iso *ISOsConfig) ValidateIndex(additional []ISOsConfig) error {
+	if iso.Index == "" {
+		return nil
+	}
+	maxIndex, ok := map[string]int{"ide": 3, "sata": 5, "scsi": 30}[iso.Type]
+	if !ok {
+		// Prepare reports invalid bus types separately.
+		return nil
+	}
+	index, err := strconv.Atoi(iso.Index)
+	if err != nil || index < 0 || index > maxIndex || strconv.Itoa(index) != iso.Index {
+		return fmt.Errorf("index %q must be a decimal integer from 0 to %d without leading zeros for %s", iso.Index, maxIndex, iso.Type)
+	}
+	for i := range additional {
+		if additional[i].Type == iso.Type && additional[i].Index == iso.Index {
+			return fmt.Errorf("slot %s%s is already assigned to additional_iso_files[%d]", iso.Type, iso.Index, i)
+		}
+	}
+	return nil
 }
 
 // Network adapters attached to the virtual machine.
@@ -760,6 +786,9 @@ func (c *Config) Prepare(upper interface{}, raws ...interface{}) ([]string, []st
 			c.ISOs[idx].Type = "ide"
 		default:
 			errs = packersdk.MultiErrorAppend(errs, errors.New("ISOs must be of type ide, sata or scsi. VirtIO not supported by Proxmox for ISO devices"))
+		}
+		if err := c.ISOs[idx].ValidateIndex(c.ISOs[:idx]); err != nil {
+			errs = packersdk.MultiErrorAppend(errs, fmt.Errorf("additional_iso_files[%d]: %w", idx, err))
 		}
 		if len(c.ISOs[idx].CDFiles) > 0 || len(c.ISOs[idx].CDContent) > 0 {
 			if c.ISOs[idx].ISOStoragePool == "" {

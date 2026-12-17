@@ -293,3 +293,44 @@ func mandatoryConfig(t *testing.T) map[string]interface{} {
 		},
 	}
 }
+
+func TestBootISOSlot(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		index   string
+		wantErr string
+	}{
+		{"default ide2 with three other drives", "", ""},
+		{"occupied drive", "0", "slot ide0"},
+		{"out of range", "4", "index"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			boot := map[string]interface{}{"iso_file": "local:iso/boot.iso"}
+			if tc.index != "" {
+				boot["type"] = "ide"
+				boot["index"] = tc.index
+			}
+			var c Config
+			_, _, err := c.Prepare(map[string]interface{}{
+				"proxmox_url":  "https://example.invalid/api2/json",
+				"username":     "example@pve",
+				"password":     "example",
+				"node":         "example",
+				"communicator": "none",
+				"boot_iso":     boot,
+				"additional_iso_files": []map[string]interface{}{
+					{"iso_file": "local:iso/a.iso", "index": "0"},
+					{"iso_file": "local:iso/b.iso", "index": "1"},
+					{"iso_file": "local:iso/c.iso", "index": "3"},
+				},
+			})
+			if tc.wantErr == "" {
+				if err != nil || c.BootISO.Index != "2" {
+					t.Fatalf("expected ide2, got index %q and %v", c.BootISO.Index, err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "boot_iso: "+tc.wantErr) {
+				t.Fatalf("expected boot_iso error containing %q, got %v", tc.wantErr, err)
+			}
+		})
+	}
+}
