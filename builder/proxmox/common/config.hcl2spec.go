@@ -86,6 +86,7 @@ type FlatConfig struct {
 	Node                            *string               `mapstructure:"node" required:"true" cty:"node" hcl:"node"`
 	Pool                            *string               `mapstructure:"pool" cty:"pool" hcl:"pool"`
 	TaskTimeout                     *string               `mapstructure:"task_timeout" cty:"task_timeout" hcl:"task_timeout"`
+	DisablePowerRetries             *bool                 `mapstructure:"disable_power_retries" cty:"disable_power_retries" hcl:"disable_power_retries"`
 	VMName                          *string               `mapstructure:"vm_name" cty:"vm_name" hcl:"vm_name"`
 	VMID                            *int                  `mapstructure:"vm_id" cty:"vm_id" hcl:"vm_id"`
 	Tags                            *string               `mapstructure:"tags" cty:"tags" hcl:"tags"`
@@ -212,6 +213,7 @@ func (*FlatConfig) HCL2Spec() map[string]hcldec.Spec {
 		"node":                                &hcldec.AttrSpec{Name: "node", Type: cty.String, Required: false},
 		"pool":                                &hcldec.AttrSpec{Name: "pool", Type: cty.String, Required: false},
 		"task_timeout":                        &hcldec.AttrSpec{Name: "task_timeout", Type: cty.String, Required: false},
+		"disable_power_retries":               &hcldec.AttrSpec{Name: "disable_power_retries", Type: cty.Bool, Required: false},
 		"vm_name":                             &hcldec.AttrSpec{Name: "vm_name", Type: cty.String, Required: false},
 		"vm_id":                               &hcldec.AttrSpec{Name: "vm_id", Type: cty.Number, Required: false},
 		"tags":                                &hcldec.AttrSpec{Name: "tags", Type: cty.String, Required: false},

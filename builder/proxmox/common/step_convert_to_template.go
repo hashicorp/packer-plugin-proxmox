@@ -37,7 +37,7 @@ func (s *stepConvertToTemplate) Run(ctx context.Context, state multistep.StateBa
 		state.Put("artifact_type", "VM")
 	} else {
 		ui.Say("Stopping VM")
-		_, err := client.ShutdownVm(vmRef)
+		_, err := powerAction(state, vmRef, "shutdown", client.ShutdownVm)
 		if err != nil {
 			err := fmt.Errorf("Error converting VM to template, could not stop: %s", err)
 			state.Put("error", err)

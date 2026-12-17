@@ -193,7 +193,7 @@ func (s *stepStartVM) Run(ctx context.Context, state multistep.StateBag) multist
 			}
 			if vmState["status"] == "running" {
 				log.Printf("VM %d running, stopping for deletion", vmRef.VmId())
-				_, err = client.StopVm(vmRef)
+				_, err = powerAction(state, vmRef, "stop", client.StopVm)
 				if err != nil {
 					state.Put("error", err)
 					ui.Error(fmt.Sprintf("error stopping resource: %s", err.Error()))
@@ -274,7 +274,7 @@ func (s *stepStartVM) Run(ctx context.Context, state multistep.StateBag) multist
 	state.Put("instance_id", vmRef.VmId())
 
 	ui.Say("Starting VM")
-	_, err := client.StartVm(vmRef)
+	_, err := powerAction(state, vmRef, "start", client.StartVm)
 	if err != nil {
 		err := fmt.Errorf("Error starting VM: %s", err)
 		state.Put("error", err)
@@ -845,7 +845,7 @@ func (s *stepStartVM) Cleanup(state multistep.StateBag) {
 
 	// Destroy the server we just created
 	ui.Say("Stopping VM")
-	_, err := client.StopVm(vmRef)
+	_, err := powerAction(state, vmRef, "stop", client.StopVm)
 	if err != nil {
 		ui.Error(fmt.Sprintf("Error stopping VM. Please stop and delete it manually: %s", err))
 		return

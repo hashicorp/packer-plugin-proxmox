@@ -111,6 +111,11 @@ in the image's Cloud-Init settings for provisioning.
 - `task_timeout` (duration string | ex: "1h5m2s") - `task_timeout` (duration string | ex: "10m") - The timeout for
    Promox API operations, e.g. clones. Defaults to 1 minute.
 
+- `disable_power_retries` (bool) - Send each start, shutdown or stop request only once. By default the
+  API client retries these requests on errors, including task timeouts.
+  To inspect the VM after a failure, also run Packer with `-on-error=abort`.
+  Check the task and VM state before retrying a build. Defaults to `false`.
+
 - `vm_name` (string) - Name of the virtual machine during creation. If not
   given, a random uuid will be used.
 
