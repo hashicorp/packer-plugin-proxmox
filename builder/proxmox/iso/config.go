@@ -144,6 +144,9 @@ func (c *Config) Prepare(raws ...interface{}) ([]string, []string, error) {
 	default:
 		errs = packersdk.MultiErrorAppend(errs, errors.New("ISOs must be of type ide, sata or scsi. VirtIO not supported by Proxmox for ISO devices"))
 	}
+	if err := c.BootISO.ValidateIndex(c.ISOs); err != nil {
+		errs = packersdk.MultiErrorAppend(errs, fmt.Errorf("boot_iso: %w", err))
+	}
 	if len(c.BootISO.CDFiles) > 0 || len(c.BootISO.CDContent) > 0 {
 		if c.BootISO.ISOStoragePool == "" {
 			errs = packersdk.MultiErrorAppend(errs, fmt.Errorf("boot_iso storage_pool not set for storage of generated ISO from cd_files or cd_content"))

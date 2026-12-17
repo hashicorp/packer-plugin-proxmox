@@ -712,3 +712,31 @@ func TestPCIDeviceMapping(t *testing.T) {
 		})
 	}
 }
+
+func TestAdditionalISOSlots(t *testing.T) {
+	for _, tc := range []struct {
+		bus, index string
+		valid      bool
+	}{
+		{"ide", "", true}, {"ide", "0", false}, {"ide", "3", true},
+		{"ide", "4", false}, {"ide", "-1", false}, {"ide", "01", false},
+		{"sata", "0", true}, {"sata", "5", true}, {"sata", "6", false},
+		{"scsi", "30", true}, {"scsi", "31", false}, {"scsi", "x", false},
+	} {
+		t.Run(tc.bus+"-"+tc.index, func(t *testing.T) {
+			cfg := mandatoryConfig(t)
+			cfg["additional_iso_files"] = []map[string]interface{}{
+				{"iso_file": "local:iso/a.iso", "device": "ide0"},
+				{"iso_file": "local:iso/b.iso", "type": tc.bus, "index": tc.index},
+			}
+			var c Config
+			_, _, err := c.Prepare(&c, cfg)
+			if tc.valid && err != nil {
+				t.Fatal(err)
+			}
+			if !tc.valid && (err == nil || !strings.Contains(err.Error(), "additional_iso_files[1]")) {
+				t.Fatalf("expected an error for the second ISO, got %v", err)
+			}
+		})
+	}
+}
