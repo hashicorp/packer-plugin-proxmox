@@ -46,6 +46,10 @@ func (s *stepConvertToTemplate) Run(ctx context.Context, state multistep.StateBa
 		}
 
 		ui.Say("Converting VM to template")
+		if err := ctx.Err(); err != nil {
+			state.Put("error", err)
+			return multistep.ActionHalt
+		}
 		err = client.CreateTemplate(vmRef)
 		if err != nil {
 			err := fmt.Errorf("Error converting VM to template: %s", err)
