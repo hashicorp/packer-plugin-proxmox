@@ -284,3 +284,45 @@ func TestTemplateFinalize(t *testing.T) {
 		})
 	}
 }
+
+func TestCancelVMFinalization(t *testing.T) {
+	for _, after := range []string{"read", "shutdown", "update"} {
+		t.Run(after, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			called := func(operation string) {
+				if ctx.Err() != nil {
+					t.Fatalf("%s ran after cancellation", operation)
+				}
+				if operation == after {
+					cancel()
+				}
+			}
+			state := new(multistep.BasicStateBag)
+			state.Put("ui", packersdk.TestUi(t))
+			state.Put("config", &Config{SkipConvertToTemplate: true})
+			state.Put("vmRef", proxmox.NewVmRef(100))
+			state.Put("proxmoxClient", finalizerMock{
+				getConfig: func() (map[string]interface{}, error) {
+					called("read")
+					return nil, nil
+				},
+				shutdownVm: func() (string, error) {
+					called("shutdown")
+					return "", nil
+				},
+				setConfig: func(map[string]interface{}) (string, error) {
+					called("update")
+					return "", nil
+				},
+				startVm: func() (string, error) {
+					called("restart")
+					return "", nil
+				},
+			})
+			if (&stepFinalizeConfig{}).Run(ctx, state) != multistep.ActionHalt || state.Get("error") != context.Canceled {
+				t.Fatalf("expected cancellation after %s, got %v", after, state.Get("error"))
+			}
+		})
+	}
+}
