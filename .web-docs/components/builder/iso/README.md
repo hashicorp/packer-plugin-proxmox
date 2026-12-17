@@ -10,6 +10,17 @@ create new virtual machines within Proxmox.
 The builder does _not_ manage templates. Once it creates a template, it is up
 to you to use it or delete it.
 
+## Inspecting the VM before it starts
+
+Run `packer build -debug` interactively. At the pause after `stepCreateVM`,
+use the reported VM ID to inspect the stopped VM in Proxmox. Press Enter
+to continue to `stepStartVM`. To keep the VM for inspection if you cancel,
+also pass `-on-error=abort` and clean up the VM manually.
+
+The debug pause does not lock the VM configuration or enforce approval.
+Use an interactive terminal. The SDK can continue on end of input.
+Keep debug logs private as they can include authentication headers.
+
 ## Configuration Reference
 
 <!-- Code generated from the comments of the Config struct in builder/proxmox/common/config.go; DO NOT EDIT MANUALLY -->

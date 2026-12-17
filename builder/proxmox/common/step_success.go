@@ -15,7 +15,7 @@ import (
 type stepSuccess struct{}
 
 func (s *stepSuccess) Run(ctx context.Context, state multistep.StateBag) multistep.StepAction {
-	// We need to ensure stepStartVM.Cleanup doesn't delete the template (no
+	// We need to ensure stepCreateVM.Cleanup doesn't delete the template (no
 	// difference between VMs and templates when deleting)
 	state.Put("success", true)
 

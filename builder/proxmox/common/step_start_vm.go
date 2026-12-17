@@ -18,18 +18,18 @@ import (
 	"github.com/hashicorp/packer-plugin-sdk/template/config"
 )
 
-// stepStartVM takes the given configuration and starts a VM on the given Proxmox node.
+// stepCreateVM creates and configures the VM without starting it.
 //
 // It sets the vmRef state which is used throughout the later steps to reference the VM
 // in API calls.
-type stepStartVM struct {
+type stepCreateVM struct {
 	vmCreator ProxmoxVMCreator
 }
 
 type ProxmoxVMCreator interface {
 	Create(*proxmox.VmRef, proxmox.ConfigQemu, multistep.StateBag) error
 }
-type vmStarter interface {
+type vmCreatorClient interface {
 	CheckVmRef(vmr *proxmox.VmRef) (err error)
 	DeleteVm(vmr *proxmox.VmRef) (exitStatus string, err error)
 	GetNextID(int) (int, error)
@@ -37,7 +37,6 @@ type vmStarter interface {
 	GetVmRefsByName(vmName string) (vmrs []*proxmox.VmRef, err error)
 	SetVmConfig(*proxmox.VmRef, map[string]interface{}) (interface{}, error)
 	GetVmState(vmr *proxmox.VmRef) (vmState map[string]interface{}, err error)
-	StartVm(*proxmox.VmRef) (string, error)
 	StopVm(*proxmox.VmRef) (string, error)
 }
 
@@ -47,7 +46,7 @@ var (
 
 // Check if the given builder configuration maps to an existing VM template on the Proxmox cluster.
 // Returns an empty *proxmox.VmRef when no matching ID or name is found.
-func getExistingTemplate(c *Config, client vmStarter) (*proxmox.VmRef, error) {
+func getExistingTemplate(c *Config, client vmCreatorClient) (*proxmox.VmRef, error) {
 	vmRef := &proxmox.VmRef{}
 	if c.VMID > 0 {
 		log.Printf("looking up VM with ID %d", c.VMID)
@@ -109,9 +108,9 @@ func getExistingTemplate(c *Config, client vmStarter) (*proxmox.VmRef, error) {
 	return vmRef, nil
 }
 
-func (s *stepStartVM) Run(ctx context.Context, state multistep.StateBag) multistep.StepAction {
+func (s *stepCreateVM) Run(ctx context.Context, state multistep.StateBag) multistep.StepAction {
 	ui := state.Get("ui").(packersdk.Ui)
-	client := state.Get("proxmoxClient").(vmStarter)
+	client := state.Get("proxmoxClient").(vmCreatorClient)
 	c := state.Get("config").(*Config)
 
 	kvm := true
@@ -273,6 +272,22 @@ func (s *stepStartVM) Run(ctx context.Context, state multistep.StateBag) multist
 	// info available in the vmref type.
 	state.Put("instance_id", vmRef.VmId())
 
+	ui.Sayf("Created VM %d on node %s", vmRef.VmId(), vmRef.Node())
+	return multistep.ActionContinue
+}
+
+// A separate step lets the SDK pause before the first boot in debug mode.
+type stepStartVM struct{}
+
+type vmStarter interface {
+	StartVm(*proxmox.VmRef) (string, error)
+}
+
+func (*stepStartVM) Run(ctx context.Context, state multistep.StateBag) multistep.StepAction {
+	ui := state.Get("ui").(packersdk.Ui)
+	client := state.Get("proxmoxClient").(vmStarter)
+	vmRef := state.Get("vmRef").(*proxmox.VmRef)
+
 	ui.Say("Starting VM")
 	_, err := client.StartVm(vmRef)
 	if err != nil {
@@ -284,6 +299,8 @@ func (s *stepStartVM) Run(ctx context.Context, state multistep.StateBag) multist
 
 	return multistep.ActionContinue
 }
+
+func (*stepStartVM) Cleanup(multistep.StateBag) {}
 
 func generateAgentConfig(agent config.Trilean) *proxmox.QemuGuestAgent {
 	var enableAgent bool
@@ -826,7 +843,7 @@ type startedVMCleaner interface {
 
 var _ startedVMCleaner = &proxmox.Client{}
 
-func (s *stepStartVM) Cleanup(state multistep.StateBag) {
+func (s *stepCreateVM) Cleanup(state multistep.StateBag) {
 	vmRefUntyped, ok := state.GetOk("vmRef")
 	// If not ok, we probably errored out before creating the VM
 	if !ok {
