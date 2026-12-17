@@ -284,3 +284,44 @@ func TestTemplateFinalize(t *testing.T) {
 		})
 	}
 }
+
+func TestFinalizePowerState(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		cfg  Config
+		want string
+	}{
+		{"template", Config{}, "configure"},
+		{"running VM", Config{SkipConvertToTemplate: true}, "shutdown configure start"},
+		{"stopped VM", Config{SkipConvertToTemplate: true, StopAfterBuild: true}, "shutdown configure"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls []string
+			state := new(multistep.BasicStateBag)
+			state.Put("config", &tc.cfg)
+			state.Put("ui", packersdk.TestUi(t))
+			state.Put("vmRef", proxmox.NewVmRef(100))
+			state.Put("proxmoxClient", finalizerMock{
+				getConfig: func() (map[string]interface{}, error) { return nil, nil },
+				shutdownVm: func() (string, error) {
+					calls = append(calls, "shutdown")
+					return "", nil
+				},
+				setConfig: func(map[string]interface{}) (string, error) {
+					calls = append(calls, "configure")
+					return "", nil
+				},
+				startVm: func() (string, error) {
+					calls = append(calls, "start")
+					return "", nil
+				},
+			})
+			if (&stepFinalizeConfig{}).Run(context.Background(), state) != multistep.ActionContinue {
+				t.Fatal(state.Get("error"))
+			}
+			if got := strings.Join(calls, " "); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

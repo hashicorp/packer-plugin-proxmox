@@ -267,8 +267,13 @@ boot time.
 - `template_description` (string) - Description of the template, visible in
   the Proxmox interface.
 
-- `skip_convert_to_template` (bool) - Skip converting the VM to a template on completion of build.
-  Defaults to `false`
+- `skip_convert_to_template` (bool) - Keep the build result as a VM instead of converting it to a template.
+  By default Packer restarts the VM after applying the final configuration.
+  Defaults to `false`.
+
+- `stop_after_build` (bool) - Leave the VM powered off after applying the final configuration.
+  Requires `skip_convert_to_template = true`. Defaults to `false`.
+  This does not change the VM's `onboot` setting.
 
 - `cloud_init` (bool) - If true, add an empty Cloud-Init CDROM drive after the virtual
   machine has been converted to a template. Defaults to `false`.
