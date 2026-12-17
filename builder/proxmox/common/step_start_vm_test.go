@@ -11,6 +11,7 @@ import (
 	"github.com/Telmate/proxmox-api-go/proxmox"
 	"github.com/hashicorp/packer-plugin-sdk/common"
 	"github.com/hashicorp/packer-plugin-sdk/multistep"
+	"github.com/hashicorp/packer-plugin-sdk/multistep/commonsteps"
 	packersdk "github.com/hashicorp/packer-plugin-sdk/packer"
 	"github.com/stretchr/testify/assert"
 )
@@ -1509,6 +1510,45 @@ func TestFirstBootBoundary(t *testing.T) {
 			}
 			runner.Run(ctx, state)
 			assert.Equal(t, tc.want, calls)
+		})
+	}
+}
+
+type promptUI struct {
+	packersdk.Ui
+	err error
+}
+
+func (u promptUI) Ask(string) (string, error) { return "", u.err }
+
+func TestDebugPauseBeforeBoot(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		err       error
+		wantStart bool
+	}{
+		{"enter", nil, true},
+		{"interrupt", packersdk.ErrInterrupted, false},
+		{"unavailable", fmt.Errorf("no available tty"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			ui := debugUI{Ui: promptUI{Ui: packersdk.TestUi(t), err: tc.err}, cancel: cancel}
+			started := false
+			mock := &startVMMock{
+				create:   func(*proxmox.VmRef, proxmox.ConfigQemu, multistep.StateBag) error { return nil },
+				startVm:  func(*proxmox.VmRef) (string, error) { started = true; return "", nil },
+				stopVm:   func(*proxmox.VmRef) (string, error) { return "", nil },
+				deleteVm: func(*proxmox.VmRef) (string, error) { return "", nil },
+			}
+			state := new(multistep.BasicStateBag)
+			state.Put("ui", ui)
+			state.Put("config", &Config{VMID: 101})
+			state.Put("proxmoxClient", mock)
+			runner := commonsteps.NewRunner([]multistep.Step{&stepCreateVM{vmCreator: mock}, &stepStartVM{}}, common.PackerConfig{PackerDebug: true}, ui)
+			runner.Run(ctx, state)
+			assert.Equal(t, tc.wantStart, started)
 		})
 	}
 }

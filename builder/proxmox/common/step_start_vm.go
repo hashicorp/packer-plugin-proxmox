@@ -289,6 +289,10 @@ func (*stepStartVM) Run(ctx context.Context, state multistep.StateBag) multistep
 	vmRef := state.Get("vmRef").(*proxmox.VmRef)
 
 	ui.Say("Starting VM")
+	if err := ctx.Err(); err != nil {
+		state.Put("error", err)
+		return multistep.ActionHalt
+	}
 	_, err := client.StartVm(vmRef)
 	if err != nil {
 		err := fmt.Errorf("Error starting VM: %s", err)

@@ -18,7 +18,9 @@ to continue to `stepStartVM`. To keep the VM for inspection if you cancel,
 also pass `-on-error=abort` and clean up the VM manually.
 
 The debug pause does not lock the VM configuration or enforce approval.
-Use an interactive terminal. The SDK can continue on end of input.
+Use an interactive terminal. If a debug prompt returns an input error,
+the builder cancels the run. Check the actual VM and task state after
+any interruption. An already accepted power request cannot be withdrawn.
 Keep debug logs private as they can include authentication headers.
 
 ## Configuration Reference
