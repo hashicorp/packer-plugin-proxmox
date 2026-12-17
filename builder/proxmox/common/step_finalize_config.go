@@ -170,7 +170,7 @@ func (s *stepFinalizeConfig) Run(ctx context.Context, state multistep.StateBag) 
 		// Adding a Cloud-Init drive or removing CD-ROM devices won't take effect without a power off and on of the QEMU VM
 		if c.SkipConvertToTemplate {
 			ui.Say("Hardware changes pending for VM, stopping VM")
-			_, err := client.ShutdownVm(vmRef)
+			_, err := powerAction(state, vmRef, "shutdown", client.ShutdownVm)
 			if err != nil {
 				err := fmt.Errorf("Error stopping VM: %s", err)
 				state.Put("error", err)
@@ -190,7 +190,7 @@ func (s *stepFinalizeConfig) Run(ctx context.Context, state multistep.StateBag) 
 	// When build artifact is to be a VM, return a running VM
 	if c.SkipConvertToTemplate {
 		ui.Say("Resuming VM")
-		_, err := client.StartVm(vmRef)
+		_, err := powerAction(state, vmRef, "start", client.StartVm)
 		if err != nil {
 			err := fmt.Errorf("Error starting VM: %s", err)
 			state.Put("error", err)

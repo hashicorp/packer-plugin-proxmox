@@ -93,6 +93,7 @@ func TestCleanupStartVM(t *testing.T) {
 			state := new(multistep.BasicStateBag)
 			state.Put("ui", packersdk.TestUi(t))
 			state.Put("proxmoxClient", cleaner)
+			state.Put("config", &Config{})
 			if c.setVmRef {
 				state.Put("vmRef", proxmox.NewVmRef(1))
 			}
