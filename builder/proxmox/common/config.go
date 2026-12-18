@@ -619,8 +619,6 @@ func (c *Config) Prepare(upper interface{}, raws ...interface{}) ([]string, []st
 		c.Agent = config.TriTrue
 	}
 
-	packersdk.LogSecretFilter.Set(c.Password)
-
 	// Defaults
 	if c.ProxmoxURLRaw == "" {
 		c.ProxmoxURLRaw = os.Getenv("PROXMOX_URL")
@@ -634,6 +632,7 @@ func (c *Config) Prepare(upper interface{}, raws ...interface{}) ([]string, []st
 	if c.Token == "" {
 		c.Token = os.Getenv("PROXMOX_TOKEN")
 	}
+	packersdk.LogSecretFilter.Set(c.Password, c.Token)
 	if c.TaskTimeout == 0 {
 		c.TaskTimeout = 60 * time.Second
 	}
