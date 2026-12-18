@@ -712,3 +712,32 @@ func TestPCIDeviceMapping(t *testing.T) {
 		})
 	}
 }
+
+func TestFilterResolvedCredentials(t *testing.T) {
+	for _, field := range []string{"password", "token"} {
+		for _, fromEnv := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/env=%t", field, fromEnv), func(t *testing.T) {
+				t.Setenv("PROXMOX_TOKEN", "")
+				t.Setenv("PROXMOX_PASSWORD", "")
+				input := mandatoryConfig(t)
+				delete(input, "password")
+				if field == "token" {
+					input["username"] = "builder@pve!test"
+				}
+				value := fmt.Sprintf("Example-%s-%t-123456", field, fromEnv)
+				if fromEnv {
+					t.Setenv("PROXMOX_"+strings.ToUpper(field), value)
+				} else {
+					input[field] = value
+				}
+				var c Config
+				if _, _, err := c.Prepare(&c, input); err != nil {
+					t.Fatal(err)
+				}
+				if got := packersdk.LogSecretFilter.FilterString(value); got != "<sensitive>" {
+					t.Fatal("credential was not registered with the log filter")
+				}
+			})
+		}
+	}
+}
