@@ -94,6 +94,9 @@ in the image's Cloud-Init settings for provisioning.
 
 - `insecure_skip_tls_verify` (bool) - Skip validating the certificate.
 
+- `tls_ca_file` (string) - PEM trust bundle for this Proxmox connection. Replaces the system root
+  set for this client only. Server name verification remains enabled.
+
 - `password` (string) - Password for the user.
   For API tokens please use `token`.
   Can also be set via the `PROXMOX_PASSWORD` environment variable.

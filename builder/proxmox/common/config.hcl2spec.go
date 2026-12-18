@@ -80,6 +80,7 @@ type FlatConfig struct {
 	WinRMUseNTLM                    *bool                 `mapstructure:"winrm_use_ntlm" cty:"winrm_use_ntlm" hcl:"winrm_use_ntlm"`
 	ProxmoxURLRaw                   *string               `mapstructure:"proxmox_url" required:"true" cty:"proxmox_url" hcl:"proxmox_url"`
 	SkipCertValidation              *bool                 `mapstructure:"insecure_skip_tls_verify" cty:"insecure_skip_tls_verify" hcl:"insecure_skip_tls_verify"`
+	TLSCAFile                       *string               `mapstructure:"tls_ca_file" cty:"tls_ca_file" hcl:"tls_ca_file"`
 	Username                        *string               `mapstructure:"username" required:"true" cty:"username" hcl:"username"`
 	Password                        *string               `mapstructure:"password" cty:"password" hcl:"password"`
 	Token                           *string               `mapstructure:"token" cty:"token" hcl:"token"`
@@ -206,6 +207,7 @@ func (*FlatConfig) HCL2Spec() map[string]hcldec.Spec {
 		"winrm_use_ntlm":                      &hcldec.AttrSpec{Name: "winrm_use_ntlm", Type: cty.Bool, Required: false},
 		"proxmox_url":                         &hcldec.AttrSpec{Name: "proxmox_url", Type: cty.String, Required: false},
 		"insecure_skip_tls_verify":            &hcldec.AttrSpec{Name: "insecure_skip_tls_verify", Type: cty.Bool, Required: false},
+		"tls_ca_file":                         &hcldec.AttrSpec{Name: "tls_ca_file", Type: cty.String, Required: false},
 		"username":                            &hcldec.AttrSpec{Name: "username", Type: cty.String, Required: false},
 		"password":                            &hcldec.AttrSpec{Name: "password", Type: cty.String, Required: false},
 		"token":                               &hcldec.AttrSpec{Name: "token", Type: cty.String, Required: false},
