@@ -5,8 +5,11 @@ package proxmox
 
 import (
 	"crypto/tls"
+	"crypto/x509"
+	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/Telmate/proxmox-api-go/proxmox"
@@ -15,6 +18,18 @@ import (
 func newProxmoxClient(config Config) (*proxmox.Client, error) {
 	tlsConfig := &tls.Config{
 		InsecureSkipVerify: config.SkipCertValidation,
+	}
+
+	if config.TLSCAFile != "" {
+		roots := x509.NewCertPool()
+		data, err := os.ReadFile(config.TLSCAFile)
+		if err != nil {
+			return nil, fmt.Errorf("read tls_ca_file: %w", err)
+		}
+		if !roots.AppendCertsFromPEM(data) {
+			return nil, fmt.Errorf("no trusted certificates in tls_ca_file")
+		}
+		tlsConfig.RootCAs = roots
 	}
 
 	// Create an HTTP client that respects standard proxy environment variables
