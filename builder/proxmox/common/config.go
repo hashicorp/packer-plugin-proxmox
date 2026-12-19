@@ -677,10 +677,9 @@ func (c *Config) Prepare(upper interface{}, raws ...interface{}) ([]string, []st
 		log.Printf("CPU type not set, using default 'kvm64'")
 		c.CPUType = "kvm64"
 	}
-	if c.OS == "" {
-		log.Printf("OS not set, using default 'other'")
-		c.OS = "other"
-	}
+	// OS is deliberately left empty when not set: an empty value means no
+	// ostype parameter is sent, so a new VM keeps Proxmox's default and a
+	// clone keeps the source template's OS type (GH-361).
 	// validate iso devices
 	for idx := range c.ISOs {
 		// Check ISO config

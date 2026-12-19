@@ -105,6 +105,20 @@ func TestVMNameOrID(t *testing.T) {
 	}
 }
 
+// A clone must not force an OS type: an empty os means no ostype parameter
+// is sent, so the cloned VM keeps the source template's value (GH-361).
+func TestCloneKeepsTemplateOSType(t *testing.T) {
+	cfg := mandatoryConfig(t)
+	var c Config
+	_, _, err := c.Prepare(&c, cfg)
+	if err != nil {
+		t.Fatalf("unexpected failure: %s", err)
+	}
+	if c.OS != "" {
+		t.Errorf("os = %q, want empty so the template's OS type is kept", c.OS)
+	}
+}
+
 func TestNameserver(t *testing.T) {
 	ipconfigTest := []struct {
 		name          string
