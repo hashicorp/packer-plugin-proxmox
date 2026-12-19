@@ -76,6 +76,13 @@ func (c *Config) Prepare(raws ...interface{}) ([]string, []string, error) {
 		errs = packersdk.MultiErrorAppend(errs, merrs)
 	}
 
+	// A fresh VM gets the documented default OS. The clone builder must not
+	// default it: an empty os sends no ostype and keeps the template's value.
+	if c.OS == "" {
+		log.Printf("OS not set, using default 'other'")
+		c.OS = "other"
+	}
+
 	// Convert deprecated config options
 	if c.ISOFile != "" {
 		warnings = append(warnings, "'iso_file' is deprecated and will be removed in a future release, define the boot iso options in a 'boot_iso' block")
