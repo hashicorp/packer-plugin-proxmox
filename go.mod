@@ -3,7 +3,7 @@ module github.com/hashicorp/packer-plugin-proxmox
 go 1.25.11
 
 require (
-	github.com/Telmate/proxmox-api-go v0.0.0-20241022204517-b149708f750b
+	github.com/Telmate/proxmox-api-go v0.0.0-20241108211200-d7aadc3f2c66
 	github.com/hashicorp/go-getter/v2 v2.2.3
 	github.com/hashicorp/hcl/v2 v2.24.0
 	github.com/hashicorp/packer-plugin-sdk v0.6.10

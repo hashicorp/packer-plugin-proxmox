@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net"
 	"reflect"
 	"slices"
 	"strconv"
@@ -156,7 +157,7 @@ func (s *stepStartVM) Run(ctx context.Context, state multistep.StateBag) multist
 		RNGDrive:       generateProxmoxRng0(c.Rng0),
 		TPM:            generateProxmoxTpm(c.TPMConfig),
 		QemuVga:        generateProxmoxVga(c.VGA),
-		QemuNetworks:   generateProxmoxNetworkAdapters(c.NICs),
+		Networks:       generateProxmoxNetworkAdapters(c.NICs),
 		Disks:          disks,
 		QemuPCIDevices: generateProxmoxPCIDeviceMap(c.PCIDevices),
 		Serials:        generateProxmoxSerials(c.Serials),
@@ -309,25 +310,52 @@ func generateTags(rawTags string) *[]proxmox.Tag {
 	return &tags
 }
 
-func generateProxmoxNetworkAdapters(nics []NICConfig) proxmox.QemuDevices {
-	devs := make(proxmox.QemuDevices)
+func generateProxmoxNetworkAdapters(nics []NICConfig) proxmox.QemuNetworkInterfaces {
+	devs := make(proxmox.QemuNetworkInterfaces)
 	for idx := range nics {
-		devs[idx] = make(proxmox.QemuDevice)
-		setDeviceParamIfDefined(devs[idx], "model", nics[idx].Model)
-		setDeviceParamIfDefined(devs[idx], "macaddr", nics[idx].MACAddress)
-		setDeviceParamIfDefined(devs[idx], "bridge", nics[idx].Bridge)
-		setDeviceParamIfDefined(devs[idx], "tag", nics[idx].VLANTag)
+		dev := proxmox.QemuNetworkInterface{}
+		if nics[idx].Model != "" {
+			model := proxmox.QemuNetworkModel(nics[idx].Model)
+			dev.Model = &model
+		}
+		if nics[idx].MACAddress != "" {
+			mac, err := net.ParseMAC(nics[idx].MACAddress)
+			if err != nil {
+				log.Printf("NIC %d: ignoring invalid MAC address %q", idx, nics[idx].MACAddress)
+			} else {
+				dev.MAC = &mac
+			}
+		}
+		if nics[idx].Bridge != "" {
+			bridge := nics[idx].Bridge
+			dev.Bridge = &bridge
+		}
+		if nics[idx].VLANTag != "" {
+			vlan, err := strconv.ParseUint(nics[idx].VLANTag, 10, 16)
+			if err != nil {
+				log.Printf("NIC %d: ignoring invalid VLAN tag %q", idx, nics[idx].VLANTag)
+			} else {
+				tag := proxmox.Vlan(vlan)
+				dev.NativeVlan = &tag
+			}
+		}
 
 		if nics[idx].Firewall {
-			devs[idx]["firewall"] = nics[idx].Firewall
+			firewall := true
+			dev.Firewall = &firewall
 		}
 
-		if nics[idx].MTU > 0 {
-			devs[idx]["mtu"] = nics[idx].MTU
+		if nics[idx].MTU == 1 {
+			// 1 means inherit the MTU from the bridge.
+			dev.MTU = &proxmox.QemuMTU{Inherit: true}
+		} else if nics[idx].MTU > 0 {
+			dev.MTU = &proxmox.QemuMTU{Value: proxmox.MTU(nics[idx].MTU)}
 		}
 		if nics[idx].PacketQueues > 0 {
-			devs[idx]["queues"] = nics[idx].PacketQueues
+			queues := proxmox.QemuNetworkQueue(nics[idx].PacketQueues)
+			dev.MultiQueue = &queues
 		}
+		devs[proxmox.QemuNetworkInterfaceID(idx)] = dev
 	}
 	return devs
 }

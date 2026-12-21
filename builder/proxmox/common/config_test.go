@@ -48,6 +48,56 @@ func TestRequiredParameters(t *testing.T) {
 	}
 }
 
+func TestTicketAuthValidation(t *testing.T) {
+	cases := []struct {
+		name    string
+		fields  map[string]interface{}
+		wantErr string
+	}{
+		{name: "ticket with csrf is valid", fields: map[string]interface{}{"ticket": "T", "csrf_prevention_token": "C"}},
+		{name: "ticket without csrf", fields: map[string]interface{}{"ticket": "T"}, wantErr: "must be set together"},
+		{name: "csrf without ticket", fields: map[string]interface{}{"csrf_prevention_token": "C"}, wantErr: "must be set together"},
+		{name: "ticket with password", fields: map[string]interface{}{"ticket": "T", "csrf_prevention_token": "C", "password": "pw"}, wantErr: "cannot be combined"},
+		{name: "ticket with token", fields: map[string]interface{}{"ticket": "T", "csrf_prevention_token": "C", "token": "tok"}, wantErr: "cannot be combined"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := mandatoryConfig(t)
+			delete(raw, "password")
+			for k, v := range tc.fields {
+				raw[k] = v
+			}
+			var c Config
+			_, _, err := c.Prepare(&c, raw)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %s", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("err = %v, want %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestTicketAuthFromEnvironment(t *testing.T) {
+	t.Setenv("PROXMOX_TICKET", "env-ticket")
+	t.Setenv("PROXMOX_CSRF_PREVENTION_TOKEN", "env-csrf")
+
+	raw := mandatoryConfig(t)
+	delete(raw, "password")
+	var c Config
+	_, _, err := c.Prepare(&c, raw)
+	if err != nil {
+		t.Fatalf("unexpected error: %s", err)
+	}
+	if c.Ticket != "env-ticket" || c.CSRFPreventionToken != "env-csrf" {
+		t.Fatalf("ticket = %q csrf = %q, want the environment values", c.Ticket, c.CSRFPreventionToken)
+	}
+}
+
 func TestAgentSetToFalse(t *testing.T) {
 	cfg := mandatoryConfig(t)
 	cfg["qemu_agent"] = false
