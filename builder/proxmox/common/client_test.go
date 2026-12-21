@@ -43,6 +43,38 @@ func TestTokenAuth(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestTicketAuth(t *testing.T) {
+	mockAPI := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
+		if req.Header.Get("Authorization") != "PVEAuthCookie=dummy-ticket" {
+			rw.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if req.Method != http.MethodGet && req.Header.Get("CSRFPreventionToken") != "dummy-csrf" {
+			rw.WriteHeader(http.StatusForbidden)
+			return
+		}
+	}))
+	defer mockAPI.Close()
+
+	pmURL, _ := url.Parse(mockAPI.URL)
+	config := Config{
+		proxmoxURL:          pmURL,
+		SkipCertValidation:  false,
+		Username:            "dummy@vmhost",
+		Ticket:              "dummy-ticket",
+		CSRFPreventionToken: "dummy-csrf",
+	}
+
+	client, err := newProxmoxClient(config)
+	require.NoError(t, err)
+
+	ref := proxmox.NewVmRef(110)
+	ref.SetNode("node1")
+	ref.SetVmType("qemu")
+	err = client.Sendkey(ref, "ping")
+	require.NoError(t, err)
+}
+
 func TestLogin(t *testing.T) {
 	mockAPI := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
 		// mock ticketing api

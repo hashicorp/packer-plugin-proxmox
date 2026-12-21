@@ -106,6 +106,14 @@ in the image's Cloud-Init settings for provisioning.
   Either `password` or `token` must be specifed. If both are set,
   `token` takes precedence.
 
+- `ticket` (string) - Ticket for authenticating API calls, paired with `csrf_prevention_token`.
+  This is the ticket/CSRF pair Proxmox returns from its ticket login.
+  Can also be set via the `PROXMOX_TICKET` environment variable.
+  Mutually exclusive with `password` and `token`.
+
+- `csrf_prevention_token` (string) - CSRF prevention token that belongs to `ticket`.
+  Can also be set via the `PROXMOX_CSRF_PREVENTION_TOKEN` environment variable.
+
 - `pool` (string) - Name of resource pool to create virtual machine in.
 
 - `task_timeout` (duration string | ex: "1h5m2s") - `task_timeout` (duration string | ex: "10m") - The timeout for

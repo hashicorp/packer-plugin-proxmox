@@ -75,6 +75,14 @@ type Config struct {
 	// Either `password` or `token` must be specifed. If both are set,
 	// `token` takes precedence.
 	Token string `mapstructure:"token"`
+	// Ticket for authenticating API calls, paired with `csrf_prevention_token`.
+	// This is the ticket/CSRF pair Proxmox returns from its ticket login.
+	// Can also be set via the `PROXMOX_TICKET` environment variable.
+	// Mutually exclusive with `password` and `token`.
+	Ticket string `mapstructure:"ticket"`
+	// CSRF prevention token that belongs to `ticket`.
+	// Can also be set via the `PROXMOX_CSRF_PREVENTION_TOKEN` environment variable.
+	CSRFPreventionToken string `mapstructure:"csrf_prevention_token"`
 	// Which node in the Proxmox cluster to start the virtual
 	// machine on during creation.
 	Node string `mapstructure:"node" required:"true"`
@@ -619,8 +627,6 @@ func (c *Config) Prepare(upper interface{}, raws ...interface{}) ([]string, []st
 		c.Agent = config.TriTrue
 	}
 
-	packersdk.LogSecretFilter.Set(c.Password)
-
 	// Defaults
 	if c.ProxmoxURLRaw == "" {
 		c.ProxmoxURLRaw = os.Getenv("PROXMOX_URL")
@@ -634,6 +640,27 @@ func (c *Config) Prepare(upper interface{}, raws ...interface{}) ([]string, []st
 	if c.Token == "" {
 		c.Token = os.Getenv("PROXMOX_TOKEN")
 	}
+	if c.Ticket == "" {
+		c.Ticket = os.Getenv("PROXMOX_TICKET")
+	}
+	if c.CSRFPreventionToken == "" {
+		c.CSRFPreventionToken = os.Getenv("PROXMOX_CSRF_PREVENTION_TOKEN")
+	}
+	if c.Ticket != "" || c.CSRFPreventionToken != "" {
+		if c.Ticket == "" || c.CSRFPreventionToken == "" {
+			errs = packersdk.MultiErrorAppend(errs, errors.New("ticket and csrf_prevention_token must be set together"))
+		}
+		if c.Password != "" || c.Token != "" {
+			errs = packersdk.MultiErrorAppend(errs, errors.New("ticket authentication cannot be combined with password or token"))
+		}
+	}
+
+	// Register secrets after the environment fallbacks so env-sourced
+	// credentials are redacted in the logs too.
+	packersdk.LogSecretFilter.Set(c.Password)
+	packersdk.LogSecretFilter.Set(c.Token)
+	packersdk.LogSecretFilter.Set(c.Ticket)
+	packersdk.LogSecretFilter.Set(c.CSRFPreventionToken)
 	if c.TaskTimeout == 0 {
 		c.TaskTimeout = 60 * time.Second
 	}
@@ -867,11 +894,12 @@ func (c *Config) Prepare(upper interface{}, raws ...interface{}) ([]string, []st
 	errs = packersdk.MultiErrorAppend(errs, c.HTTPConfig.Prepare(&c.Ctx)...)
 
 	// Required configurations that will display errors if not set
-	if c.Username == "" {
+	// A ticket already identifies the user, so no username is needed with it.
+	if c.Username == "" && c.Ticket == "" {
 		errs = packersdk.MultiErrorAppend(errs, errors.New("username must be specified"))
 	}
-	if c.Password == "" && c.Token == "" {
-		errs = packersdk.MultiErrorAppend(errs, errors.New("password or token must be specified"))
+	if c.Password == "" && c.Token == "" && c.Ticket == "" {
+		errs = packersdk.MultiErrorAppend(errs, errors.New("password, token or ticket must be specified"))
 	}
 	if c.ProxmoxURLRaw == "" {
 		errs = packersdk.MultiErrorAppend(errs, errors.New("proxmox_url must be specified"))
@@ -904,6 +932,8 @@ func (c *Config) Prepare(upper interface{}, raws ...interface{}) ([]string, []st
 		}
 		if (nic.MTU < 0) || (nic.MTU > 65520) {
 			errs = packersdk.MultiErrorAppend(errs, fmt.Errorf("network_adapters[%d].mtu only positive values up to 65520 are supported", idx))
+		} else if nic.MTU > 0 && nic.Model != "virtio" {
+			warnings = append(warnings, fmt.Sprintf("network_adapters[%d].mtu has no effect with model %q: Proxmox applies MTU only to virtio adapters", idx, nic.Model))
 		}
 	}
 	if c.EFIDisk != "" {

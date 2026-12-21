@@ -221,6 +221,56 @@ func TestStartVM(t *testing.T) {
 	}
 }
 
+func TestGenerateProxmoxNetworkAdapters(t *testing.T) {
+	devs := generateProxmoxNetworkAdapters([]NICConfig{
+		{
+			Model:        "virtio",
+			MACAddress:   "AA:BB:CC:DD:EE:FF",
+			Bridge:       "vmbr0",
+			VLANTag:      "100",
+			Firewall:     true,
+			MTU:          1500,
+			PacketQueues: 4,
+		},
+		{
+			Bridge: "vmbr1",
+			MTU:    1,
+		},
+	})
+
+	assert.Len(t, devs, 2)
+
+	nic := devs[proxmox.QemuNetworkInterfaceID(0)]
+	if assert.NotNil(t, nic.Model) {
+		assert.Equal(t, proxmox.QemuNetworkModel("virtio"), *nic.Model)
+	}
+	if assert.NotNil(t, nic.MAC) {
+		assert.Equal(t, "aa:bb:cc:dd:ee:ff", nic.MAC.String())
+	}
+	if assert.NotNil(t, nic.Bridge) {
+		assert.Equal(t, "vmbr0", *nic.Bridge)
+	}
+	if assert.NotNil(t, nic.NativeVlan) {
+		assert.Equal(t, proxmox.Vlan(100), *nic.NativeVlan)
+	}
+	if assert.NotNil(t, nic.Firewall) {
+		assert.True(t, *nic.Firewall)
+	}
+	if assert.NotNil(t, nic.MTU) {
+		assert.Equal(t, proxmox.MTU(1500), nic.MTU.Value)
+	}
+	if assert.NotNil(t, nic.MultiQueue) {
+		assert.Equal(t, proxmox.QemuNetworkQueue(4), *nic.MultiQueue)
+	}
+
+	second := devs[proxmox.QemuNetworkInterfaceID(1)]
+	if assert.NotNil(t, second.MTU) {
+		assert.True(t, second.MTU.Inherit)
+	}
+	assert.Nil(t, second.Model)
+	assert.Nil(t, second.MAC)
+}
+
 func TestStartVMRetryOnDuplicateID(t *testing.T) {
 	newDuplicateError := func(id int) error {
 		return fmt.Errorf("unable to create VM %d - VM %d already exists on node 'test'", id, id)

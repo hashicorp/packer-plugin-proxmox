@@ -37,12 +37,17 @@ func newProxmoxClient(config Config) (*proxmox.Client, error) {
 
 	*proxmox.Debug = config.PackerDebug
 
-	if config.Token != "" {
+	switch {
+	case config.Ticket != "":
+		// ticket auth from an existing Proxmox session
+		log.Print("using ticket auth")
+		client.SetTicket(config.Ticket, config.CSRFPreventionToken)
+	case config.Token != "":
 		// configure token auth
 		log.Print("using token auth")
 		client.SetAPIToken(config.Username, config.Token)
-	} else {
-		// fallback to login if not using tokens
+	default:
+		// fallback to login if not using tokens or tickets
 		log.Print("using password auth")
 		err = client.Login(config.Username, config.Password, "")
 		if err != nil {
