@@ -241,7 +241,7 @@ func (s *stepStartVM) Run(ctx context.Context, state multistep.StateBag) multist
 		// If there's no explicitly configured VMID, and the error is caused
 		// by a race condition in someone else using the ID we just got
 		// generated, we'll retry up to maxDuplicateIDRetries times.
-		if c.VMID == 0 && isDuplicateIDError(err) && i < maxDuplicateIDRetries {
+		if c.VMID == 0 && i < maxDuplicateIDRetries && (isDuplicateIDError(err) || isIDTakenError(client, id, err)) {
 			ui.Say("Generated VM ID was already allocated, retrying")
 			continue
 		}
@@ -817,6 +817,18 @@ func setDeviceParamIfDefined(dev proxmox.QemuDevice, key, value string) {
 
 func isDuplicateIDError(err error) bool {
 	return strings.Contains(err.Error(), "already exists")
+}
+
+// isIDTakenError reports whether a permission error is caused by another VM
+// having claimed the generated ID. Without VM.Allocate on that VM, Proxmox
+// answers with a permission error instead of "already exists". The ID is taken
+// if it is no longer the next free one.
+func isIDTakenError(client vmStarter, id int, err error) bool {
+	if !strings.Contains(err.Error(), "Permission check failed") {
+		return false
+	}
+	nextID, nextErr := client.GetNextID(0)
+	return nextErr == nil && nextID != id
 }
 
 type startedVMCleaner interface {

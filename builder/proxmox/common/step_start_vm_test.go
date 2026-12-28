@@ -229,9 +229,32 @@ func TestStartVMRetryOnDuplicateID(t *testing.T) {
 		name                  string
 		config                *Config
 		createErrorGenerator  func(id int) error
+		nextID                func(createCalls int) int
 		expectedCallsToCreate int
 		expectedAction        multistep.StepAction
 	}{
+		{
+			name:   "Retry if the generated ID was claimed by a VM we cannot access",
+			config: &Config{},
+			createErrorGenerator: func(id int) error {
+				if id < 2 {
+					return fmt.Errorf("403 Permission check failed (/vms/%d, VM.Allocate)", id)
+				}
+				return nil
+			},
+			expectedCallsToCreate: 2,
+			expectedAction:        multistep.ActionContinue,
+		},
+		{
+			name:   "Fail immediately on a permission error if the ID is still free",
+			config: &Config{},
+			createErrorGenerator: func(id int) error {
+				return fmt.Errorf("403 Permission check failed (/vms/%d, VM.Allocate)", id)
+			},
+			nextID:                func(int) int { return 1 },
+			expectedCallsToCreate: 1,
+			expectedAction:        multistep.ActionHalt,
+		},
 		{
 			name:                  "Succeed immediately if non-duplicate",
 			config:                &Config{},
@@ -291,6 +314,9 @@ func TestStartVMRetryOnDuplicateID(t *testing.T) {
 					return nil, nil
 				},
 				getNextID: func(id int) (int, error) {
+					if c.nextID != nil {
+						return c.nextID(createCalls), nil
+					}
 					return createCalls + 1, nil
 				},
 			}
