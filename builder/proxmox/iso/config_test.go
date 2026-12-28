@@ -293,3 +293,28 @@ func mandatoryConfig(t *testing.T) map[string]interface{} {
 		},
 	}
 }
+
+func TestBootISOFileFormat(t *testing.T) {
+	for isoFile, valid := range map[string]bool{
+		"local:iso/debian.iso":       true,
+		"local:debian.iso":           false,
+		"local/iso/debian.iso":       false,
+		"debian.iso":                 false,
+		"local:import/debian.iso":    false,
+		"/var/lib/vz/template/a.iso": false,
+	} {
+		t.Run(isoFile, func(t *testing.T) {
+			cfg := mandatoryConfig(t)
+			cfg["boot_iso"] = map[string]interface{}{"iso_file": isoFile}
+
+			var c Config
+			_, _, err := c.Prepare(cfg)
+			if valid && err != nil {
+				t.Fatalf("expected %q to be accepted, got %v", isoFile, err)
+			}
+			if !valid && (err == nil || !strings.Contains(err.Error(), "boot_iso iso_file should match pattern")) {
+				t.Fatalf("expected a format error for %q, got %v", isoFile, err)
+			}
+		})
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"regexp"
 
 	common "github.com/hashicorp/packer-plugin-proxmox/builder/proxmox/common"
 	"github.com/hashicorp/packer-plugin-sdk/multistep/commonsteps"
@@ -69,6 +70,8 @@ type Config struct {
 	BootISO common.ISOsConfig `mapstructure:"boot_iso" required:"true"`
 }
 
+var isoFilePattern = regexp.MustCompile(`^.+:iso/.+$`)
+
 func (c *Config) Prepare(raws ...interface{}) ([]string, []string, error) {
 	var errs *packersdk.MultiError
 	_, warnings, merrs := c.Config.Prepare(c, raws...)
@@ -120,6 +123,10 @@ func (c *Config) Prepare(raws ...interface{}) ([]string, []string, error) {
 	// (possibly to a local file) to an ISO file that will be downloaded and
 	// then uploaded to Proxmox.
 	if c.BootISO.ISOFile != "" {
+		// ISOFile should match <storage>:iso/<ISO filename> format
+		if !isoFilePattern.MatchString(c.BootISO.ISOFile) {
+			errs = packersdk.MultiErrorAppend(errs, fmt.Errorf("boot_iso iso_file should match pattern \"<storage>:iso/<ISO filename>\". Provided value was \"%s\"", c.BootISO.ISOFile))
+		}
 		c.BootISO.ShouldUploadISO = false
 	} else {
 		c.BootISO.DownloadPathKey = "downloaded_iso_path"
