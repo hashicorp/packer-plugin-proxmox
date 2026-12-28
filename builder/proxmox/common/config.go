@@ -589,6 +589,9 @@ type pciDeviceConfig struct {
 	XVGA bool `mapstructure:"x_vga"`
 }
 
+// diskSizePattern matches the sizes that generateProxmoxDisks can convert.
+var diskSizePattern = regexp.MustCompile(`^0*[1-9][0-9]*[KMGT]$`)
+
 func (c *Config) Prepare(upper interface{}, raws ...interface{}) ([]string, []string, error) {
 	// Do not add a cloud-init cdrom by default
 	c.CloudInit = false
@@ -803,6 +806,9 @@ func (c *Config) Prepare(upper interface{}, raws ...interface{}) ([]string, []st
 		if disk.Size == "" {
 			log.Printf("Disk %d size not set, using default '20G'", idx)
 			c.Disks[idx].Size = "20G"
+		}
+		if disk.Size != "" && !diskSizePattern.MatchString(disk.Size) {
+			errs = packersdk.MultiErrorAppend(errs, fmt.Errorf("disks[%d].disk_size must be a positive integer followed by K, M, G or T, was %q", idx, disk.Size))
 		}
 		if disk.CacheMode == "" {
 			log.Printf("Disk %d cache mode not set, using default 'none'", idx)

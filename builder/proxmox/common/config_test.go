@@ -712,3 +712,36 @@ func TestPCIDeviceMapping(t *testing.T) {
 		})
 	}
 }
+
+func TestDiskSizeFormat(t *testing.T) {
+	for size, valid := range map[string]bool{
+		"":     true,
+		"512K": true,
+		"512M": true,
+		"20G":  true,
+		"1T":   true,
+		"20":   false,
+		"20GB": false,
+		"20g":  false,
+		"1.5G": false,
+		"0G":   false,
+		"-5G":  false,
+		"G":    false,
+	} {
+		t.Run(size, func(t *testing.T) {
+			cfg := mandatoryConfig(t)
+			cfg["disks"] = []map[string]interface{}{
+				{"type": "scsi", "storage_pool": "local-lvm", "disk_size": size},
+			}
+
+			var c Config
+			_, _, err := c.Prepare(&c, cfg)
+			if valid && err != nil {
+				t.Fatalf("expected %q to be accepted, got %v", size, err)
+			}
+			if !valid && (err == nil || !strings.Contains(err.Error(), "disks[0].disk_size")) {
+				t.Fatalf("expected a disk_size error for %q, got %v", size, err)
+			}
+		})
+	}
+}
